@@ -38,7 +38,7 @@ module sdram
 (
 	input             clk,
 `ifdef MISTER_DE25
-	input             clk_ph, // clk at SDRAM_CLK's phase (de25/core_mhz)
+	input             clk_ph, // clk at SDRAM_CLK's phase (de25/core_casc)
 `endif
 	input             rst_n, // total reset
 

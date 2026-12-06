@@ -108,13 +108,15 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 ///////////////////////////////////////////////////////////////////
 `ifdef MISTER_DE25
-// One fixed IOPLL (de25/core_mhz, de25/rtl/pll.sv): no run-time frequency steps, no auto mode.
+// One fixed IOPLL (de25/core_casc, de25/rtl/pll.sv): no run-time frequency steps, no auto mode.
 wire clk_ram, clk_ram_ph, locked;
 
 pll pll
 (
-	.refclk(CLK_50M),
+	.refclk(PLL_CASCCLK),
 	.rst(1'b0),
+	.clk_fab(CLK_50M),
+	.permit_cal(PLL_CASCLOCKED),
 	.outclk_0(clk_ram),
 	.outclk_1(clk_ram_ph),
 	.locked(locked)

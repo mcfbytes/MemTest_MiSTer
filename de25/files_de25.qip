@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MemTest's files for the DE25-Nano build: files.qip's, with rtl/vpll and rtl/pll replaced by de25/rtl/pll2.sv and
-# pll.sv (fixed IOPLLs from de25/vid_mhz and de25/core_mhz). This list is what de25/tools/lint-a5.sh reads.
+# pll.sv (fixed IOPLLs from de25/vid_mhz and de25/core_casc). This list is what de25/tools/lint-a5.sh reads.
 set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../rtl/sdram.v ]
 set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../rtl/vgaout.v ]
 set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../rtl/rnd_vec_gen.v ]

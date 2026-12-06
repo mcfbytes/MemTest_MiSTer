@@ -18,23 +18,27 @@
 
 `default_nettype none
 
-// memtest.sv's `pll` on the DE25: de25_pll_core (de25/core_mhz), outclk_0 clk_ram, outclk_1 clk_ram at
-// SDRAM_CLK's phase; fixed Integer-N. `por` holds the IOPLL in reset until 15 reference cycles after the release.
+// memtest.sv's `pll` on the DE25: de25_pll_core (de25/core_casc), outclk_0 clk_ram, outclk_1 clk_ram at
+// SDRAM_CLK's phase; fixed Integer-N. Its reference is the framework's PLL_CASCCLK (pll_pix's 2970 MHz / 57), as
+// the PSX core's: 101.605263 MHz. `por` (on CLK_50M) holds it in reset until 15 cycles after the release, and
+// permit_cal (pll_pix's locked) lets it calibrate.
 
 module pll
 (
-	input  wire refclk,
+	input  wire refclk,     // PLL_CASCCLK
 	input  wire rst,
+	input  wire clk_fab,    // CLK_50M, for por
+	input  wire permit_cal, // PLL_CASCLOCKED
 	output wire outclk_0,
 	output wire outclk_1,
 	output wire locked
 );
 
 reg [3:0] por = 4'hF;
-always @(posedge refclk) if (por != 4'd0) por <= por - 4'd1;
+always @(posedge clk_fab) if (por != 4'd0) por <= por - 4'd1;
 
-de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .outclk_0(outclk_0), .outclk_1(outclk_1),
-	.locked(locked));
+de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .permit_cal(permit_cal), .outclk_0(outclk_0),
+	.outclk_1(outclk_1), .locked(locked));
 
 endmodule
 
