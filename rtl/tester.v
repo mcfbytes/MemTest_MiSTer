@@ -9,6 +9,9 @@ error...
 module tester
 (
 	input         clk,
+`ifdef MISTER_DE25
+	input         clk_ph, // SDRAM_CLK at its phase (sdram.v)
+`endif
 	input         rst_n,
 
 	input  [1:0]  sz,
@@ -30,6 +33,12 @@ module tester
 );
 
 
+`ifdef MISTER_DE25
+// declared before their first use (Quartus Pro); reset_req at module scope (an in-always initial value applies every clock)
+wire dram_done,dram_ready;
+reg sdram_rst_n = 0;
+reg reset_req = 1;
+`endif
 reg rnd_save,rnd_restore; // rnd_vec_gen control
 wire [15:0] rnd_out; // rnd_vec_gen output
 
@@ -44,13 +53,18 @@ rnd_vec_gen my_rnd
 
 
 reg dram_start,dram_rnw;
+`ifndef MISTER_DE25
 wire dram_done,dram_ready;
+`endif
 wire [15:0] dram_rdat;
 
 sdram my_dram
 (
 	.rst_n(sdram_rst_n),
 	.clk(clk),
+`ifdef MISTER_DE25
+	.clk_ph(clk_ph),
+`endif
 	.sz(sz),
 	.chip(chip),
 	.start(dram_start),
@@ -135,10 +149,14 @@ end
 
 
 // FSM controller
+`ifndef MISTER_DE25
 reg sdram_rst_n = 0;
+`endif
 always @(posedge clk) begin
 	reg        check_in_progress; // when 1 - enables errors checking
+`ifndef MISTER_DE25
 	reg        reset_req = 1;
+`endif
 	reg [31:0] rst_cnt;
 
 	if (check_in_progress & dram_ready & (dram_rdat!=rnd_out)) failcount <= failcount + 1;

@@ -54,6 +54,17 @@ wire [31:0] status;
 wire  [1:0] buttons;
 
 `include "build_id.v" 
+`ifdef MISTER_DE25
+// fixed clock on the DE25: both of the first two buttons reset the test
+localparam CONF_STR = 
+{
+	"MEMTEST;", `SYS_LW_CAPS ";",
+	"J1, Reset Test, Reset Test, Switch IC;",
+	"jn, A, Start, B;",
+	"jp, B, Start, A;",
+	"V,v",`BUILD_DATE
+};
+`else
 localparam CONF_STR = 
 {
 	"MEMTEST;;",
@@ -62,10 +73,16 @@ localparam CONF_STR =
 	"jp, B, Start, A;",
 	"V,v",`BUILD_DATE
 };
+`endif
 
 reg  [10:0] ps2_key;
 wire [15:0] joystick_0;
+`ifdef MISTER_DE25
+// the board's SDRAM is always 128 MB in two chips, whatever the host reports
+wire  [1:0] sdram_sz = 2'd3;
+`else
 wire  [1:0] sdram_sz;
+`endif
 reg   [1:0] sdram_chip = 2'h0;
 wire        scandoubler;
 
@@ -76,7 +93,9 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.status(status),
 	.buttons(buttons),
+`ifndef MISTER_DE25
 	.sdram_sz(sdram_sz),
+`endif
 	
 	.forced_scandoubler(scandoubler),
 
@@ -88,6 +107,125 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 
 ///////////////////////////////////////////////////////////////////
+`ifdef MISTER_DE25
+// One fixed IOPLL (de25/core_mhz, de25/rtl/pll.sv): no run-time frequency steps, no auto mode.
+wire clk_ram, clk_ram_ph, locked;
+
+pll pll
+(
+	.refclk(CLK_50M),
+	.rst(1'b0),
+	.outclk_0(clk_ram),
+	.outclk_1(clk_ram_ph),
+	.locked(locked)
+);
+
+wire [31:0] passcount, failcount;
+
+// recfg only resets the test here, held for 256 clocks
+reg         recfg = 0;
+reg   [7:0] cfg_cnt = 0;
+reg  [31:0] min = 0, sec = 0;
+reg         old_stb = 0;
+reg  [15:0] old_joy = 0;
+reg  [15:0] mins = 0;
+reg  [15:0] secs = 0;
+wire        auto = 0;
+
+always @(posedge CLK_50M) begin
+	if(recfg) begin
+		cfg_cnt <= cfg_cnt + 1'd1;
+		if(&cfg_cnt) recfg <= 0;
+	end
+
+	if(recfg) begin
+		{min, mins} <= 0;
+		{sec, secs} <= 0;
+	end else begin
+		min <= min + 1;
+		if(min == 2999999999) begin
+			min <= 0;
+			if(mins[3:0]<9) mins[3:0] <= mins[3:0] + 1'd1;
+			else begin
+				mins[3:0] <= 0;
+				if(mins[7:4]<9) mins[7:4] <= mins[7:4] + 1'd1;
+				else begin
+					mins[7:4] <= 0;
+					if(mins[11:8]<9) mins[11:8] <= mins[11:8] + 1'd1;
+					else begin
+						mins[11:8] <= 0;
+						if(mins[15:12]<9) mins[15:12] <= mins[15:12] + 1'd1;
+						else mins[15:12] <= 0;
+					end
+				end
+			end
+		end
+		sec <= sec + 1;
+		if(sec == 4999999) begin
+			sec <= 0;
+			secs <= secs + 1'd1;
+		end
+	end
+
+	old_stb <= ps2_key[10];
+	old_joy <= joystick_0;
+	if(old_stb != ps2_key[10] || old_joy != joystick_0) begin
+		cfg_cnt <= 0;
+		if(ps2_key[9] || joystick_0) begin
+			// Up/Down (frequency steps) do nothing; Enter, A and buttons 1, 2 reset the test
+			if(ps2_key[7:0] == 'h5a || ps2_key[7:0] == 'h1c || (~old_joy[4] && joystick_0[4]) || (~old_joy[5] && joystick_0[5]))
+				recfg <= 1;
+			if(ps2_key[7:0] == 'h21 || (~old_joy[6] && joystick_0[6])) begin
+				recfg <= 1;
+				if (sdram_chip == 2) sdram_chip <= 0; else sdram_chip <= sdram_chip + 1'd1;
+			end
+		end
+	end
+
+	if(status[0] | buttons[1]) begin
+		recfg <= 1;
+		sdram_chip <= 0;
+	end
+end
+
+// The SDRAM clock as built, measured: clk_ram cycles per 100 us of CLK_50M, counted in BCD
+function [19:0] bcd_inc(input [19:0] v);
+	integer i;
+	reg c;
+	begin
+		bcd_inc = v;
+		c = 1'b1;
+		for(i = 0; i < 5; i = i + 1) if(c) begin
+			if(v[i*4 +: 4] == 4'd9) bcd_inc[i*4 +: 4] = 4'd0;
+			else begin
+				bcd_inc[i*4 +: 4] = v[i*4 +: 4] + 4'd1;
+				c = 1'b0;
+			end
+		end
+	end
+endfunction
+
+reg  [12:0] gate_cnt = 0;
+reg         gate_tg = 0;
+always @(posedge CLK_50M) begin
+	gate_cnt <= (gate_cnt == 13'd4999) ? 13'd0 : gate_cnt + 1'd1;
+	if(gate_cnt == 13'd4999) gate_tg <= ~gate_tg;
+end
+
+reg   [2:0] gate_s = 0;
+reg  [19:0] f_cnt = 0, f_meas = 0;
+always @(posedge clk_ram) begin
+	gate_s <= {gate_s[1:0], gate_tg};
+	f_cnt  <= bcd_inc(f_cnt);
+	if(gate_s[2] ^ gate_s[1]) begin
+		f_meas <= f_cnt;
+		f_cnt  <= 20'd1;
+	end
+end
+
+// three digits as the DE10 shows them: MHz from 100 up ("101"), else tenths of MHz ("859" = 85.9)
+wire [11:0] freq_bcd = |f_meas[19:16] ? f_meas[19:8] : f_meas[15:4];
+`else
 wire clk_ram, locked;
 
 pll pll
@@ -340,10 +478,29 @@ always @(posedge CLK_50M) begin
 end
 
 
+`endif
+
 ///////////////////////////////////////////////////////////////////
 assign SDRAM_CKE = 1;
 
 reg reset = 0;
+`ifdef MISTER_DE25
+// recfg, RESET and the PLL's locked come from other clocks: two flops each
+reg   [1:0] recfg_s = 0, reset_s = 0, locked_s = 0;
+integer     timeout = 0;
+always @(posedge clk_ram) begin
+	recfg_s  <= {recfg_s[0], recfg};
+	reset_s  <= {reset_s[0], RESET};
+	locked_s <= {locked_s[0], locked};
+
+	if(timeout) timeout <= timeout - 1;
+	reset <= |timeout;
+
+	if((recfg_s[1] || ~locked_s[1]) && (timeout < 1000000)) timeout <= 1000000;
+
+	if(reset_s[1]) timeout <= 100000000;
+end
+`else
 always @(posedge clk_ram) begin
 	integer timeout;
 
@@ -356,9 +513,13 @@ always @(posedge clk_ram) begin
 end
 
 wire [31:0] passcount, failcount;
+`endif
 tester my_memtst
 (
 	.clk(clk_ram),
+`ifdef MISTER_DE25
+	.clk_ph(clk_ram_ph),
+`endif
 	.rst_n(~reset),
 	.sz(sdram_sz),
 	.chip(sdram_chip),
@@ -381,12 +542,25 @@ tester my_memtst
 ///////////////////////////////////////////////////////////////////
 wire videoclk;
 
+`ifdef MISTER_DE25
+// the DE10's vpll (27 MHz) as a second fixed IOPLL (de25/vid_mhz, de25/rtl/pll2.sv)
+// It sits at an HVIO site: it takes the reference that runs from user mode (de25/README.md, Clocks and resets)
+pll2 pll2
+(
+	.refclk(PLL_REFCLK),
+	.rst(PLL_REFRST),
+	.clk_fab(CLK_50M),
+	.outclk_0(videoclk),
+	.locked()
+);
+`else
 vpll vpll
 (
 	.refclk(CLK_50M),
 	.rst(0),
 	.outclk_0(videoclk)
 );
+`endif
 
 assign CLK_VIDEO = videoclk;
 
@@ -399,7 +573,11 @@ vgaout showrez
 	.rez2(failcount),
 	.rez3((sdram_sz == 3) ? ~sdram_chip : 2'b00),
 	.bg(6'b000001),
+`ifdef MISTER_DE25
+	.freq({4'hF, freq_bcd}),
+`else
 	.freq(16'hF000 | cfg_param[{pos, 2'd0}][11:0]),
+`endif
 	.elapsed(mins),
 	.mark(8'h80 >> {~auto, secs[2:0]}),
 	.ce(CE_PIXEL),

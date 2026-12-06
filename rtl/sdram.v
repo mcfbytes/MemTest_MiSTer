@@ -37,6 +37,9 @@ done  XXXXXXXX\_________ ....... _____________ .... ______________ .... ________
 module sdram
 (
 	input             clk,
+`ifdef MISTER_DE25
+	input             clk_ph, // clk at SDRAM_CLK's phase (de25/core_mhz)
+`endif
 	input             rst_n, // total reset
 
 	input             start, // start sequence
@@ -61,9 +64,20 @@ module sdram
 	output            DRAM_CS_N,
 	output            DRAM_BA_0,
 	output            DRAM_BA_1,
+`ifdef MISTER_DE25
+	inout      [15:0] DRAM_DQ,
+`else
 	inout  reg [15:0] DRAM_DQ,
+`endif
 	output     [12:0] DRAM_ADDR
 );
+
+`ifdef MISTER_DE25
+reg [12:0] sdaddr, sdaddr2;
+reg  [1:0] ba, ba2;
+reg  [2:0] cmd, cmd2;
+reg        cs, cs2;
+`endif
 
 assign {DRAM_BA_1,DRAM_BA_0} = ba;
 assign DRAM_ADDR  = sdaddr;
@@ -73,10 +87,12 @@ assign DRAM_RAS_N = cmd[2];
 assign DRAM_CS_N  = cs;
 assign {DRAM_UDQM,DRAM_LDQM} = DRAM_ADDR[12:11];
 
+`ifndef MISTER_DE25
 reg [12:0] sdaddr, sdaddr2;
 reg  [1:0] ba, ba2;
 reg  [2:0] cmd, cmd2;
 reg        cs, cs2;
+`endif
 
 wire [2:0] CMD_NOP             = 3'b111;
 wire [2:0] CMD_ACTIVE          = 3'b011;
@@ -85,6 +101,23 @@ wire [2:0] CMD_WRITE           = 3'b100;
 wire [2:0] CMD_PRECHARGE       = 3'b010;
 wire [2:0] CMD_AUTO_REFRESH    = 3'b001;
 wire [2:0] CMD_LOAD_MODE       = 3'b000;
+
+`ifdef MISTER_DE25
+// CAS latency at build time (MEMTEST_CL, default 3): mode word and read window (docs in memtest_DE25.qsf)
+`ifdef MEMTEST_CL
+localparam [2:0] CL = `MEMTEST_CL;
+`else
+localparam [2:0] CL = 3'd3;
+`endif
+// DQ is a wire here: data and output enable are registers (the pins' I/O registers)
+reg [15:0] dq_out;
+reg        dq_oe = 0;
+assign DRAM_DQ = dq_oe ? dq_out : 16'bZ;
+reg  [5:0] rcnt = 0; // module scope: Quartus Pro applies an in-always initial value every clock
+// declared before their first use (Quartus Pro)
+reg [2:0] state;
+reg       wr,rd,wr2,done2;
+`endif
 
 
 reg [4:0] initstate;
@@ -105,15 +138,24 @@ reg ready2;
 always @ (posedge clk) begin
 	ready2 <= 0;
 	if(wr) case(state) 3,4,5,6: ready2 <= 1; endcase
+`ifdef MISTER_DE25
+	// READ is on the pins in state 6; word k reaches rdat 3+CL+k cycles later (states CL+1.. next round)
+	if(rd && state >= CL-3'd1 && state <= CL+3'd2) ready2 <= 1;
+`else
 	if(rd) case(state) 2,3,4,5: ready2 <= 1; endcase
+`endif
 end
 
+`ifndef MISTER_DE25
 reg [2:0] state;
 reg       wr,rd,wr2,done2;
+`endif
 always @ (posedge clk) begin
 	reg  [9:0] cas_addr, cas_addr2;
 	reg [23:0] addr, addr2, addr3; // x4
+`ifndef MISTER_DE25
 	reg  [5:0] rcnt = 0;
+`endif
 	reg        rnw_reg;
 	reg  [1:0] rfsh;
 	reg [15:0] rdat2,rdat3;
@@ -127,11 +169,18 @@ always @ (posedge clk) begin
 	st    <= st + 1'd1;
 	state <= st;
 
+`ifdef MISTER_DE25
+	dq_out <= wdat;
+	dq_oe  <= wdat_req;
+`else
 	DRAM_DQ <= 16'bZ;
+`endif
 
 	wr <= wr2;
 	wdat_req <= wr2 & ready2;
+`ifndef MISTER_DE25
 	if(wdat_req) DRAM_DQ <= wdat;
+`endif
 
 	rdat3   <= DRAM_DQ;
 	rdat2   <= rdat3;
@@ -157,7 +206,11 @@ always @ (posedge clk) begin
 				end
 				10, 13 : begin
 					cmd2       <= CMD_LOAD_MODE;
+`ifdef MISTER_DE25
+					sdaddr2    <= {6'b000_0_00, CL, 4'b0_010}; // WRITE BURST, LATENCY=CL, BURST=4
+`else
 					sdaddr2    <= 13'b000_0_00_011_0_010; // WRITE BURST, LATENCY=3, BURST=4
+`endif
 				end
 			endcase
 		end
@@ -247,6 +300,9 @@ always @ (posedge clk) begin
 	done <= done2;
 end
 
+`ifdef MISTER_DE25
+de25_sdram_clk sdramclk_ddr(.clk(clk_ph), .SDRAM_CLK(DRAM_CLK));
+`else
 altddio_out
 #(
 	.extend_oe_disable("OFF"),
@@ -271,5 +327,6 @@ sdramclk_ddr
 	.sclr(1'b0),
 	.sset(1'b0)
 );
+`endif
 
 endmodule
