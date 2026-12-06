@@ -1,3 +1,15 @@
+`ifndef SYS_LW_CAPS
+// CONF_STR field-1 token for the LW window sys_top builds with MISTER_LW, with its trailing comma, then a
+// concatenation comma: write `"NAME;", `SYS_LW_CAPS "rest of field 1;"`. Without MISTER_LW it expands to nothing,
+// so CONF_STR is the stock string byte for byte. The token is the same whatever blocks are built: the window's
+// directory lists the blocks and declares their lines.
+`ifdef MISTER_LW
+`define SYS_LW_CAPS "AXI:40000:80000:LW,",
+`else
+`define SYS_LW_CAPS
+`endif
+`endif
+
 //Master input clock
 input         CLK_50M,
 
@@ -6,7 +18,11 @@ input         CLK_50M,
 input         RESET,
 
 //Must be passed to hps_io module
+`ifdef MISTER_LW
+inout [383:0] HPS_BUS,
+`else
 inout  [45:0] HPS_BUS,
+`endif
 
 //Base video clock. Usually equals to CLK_SYS.
 output        CLK_VIDEO,
@@ -36,6 +52,12 @@ input  [11:0] HDMI_HEIGHT,
 output        HDMI_FREEZE,
 output        HDMI_BLACKOUT,
 output        HDMI_BOB_DEINT,
+
+input   [5:0] LFB_FMT,
+input  [31:0] LFB_BASE,
+input  [11:0] LFB_WIDTH,
+input  [11:0] LFB_HEIGHT,
+input  [13:0] LFB_STRIDE,
 
 `ifdef MISTER_FB
 // Use framebuffer in DDRAM
