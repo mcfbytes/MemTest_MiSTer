@@ -13,6 +13,13 @@
 //Master input clock
 input         CLK_50M,
 
+`ifdef MISTER_DE25
+// V16 running from user mode (CLK_50M starts at the release) and the reset of an IOPLL that takes it.
+// An IOPLL at an HVIO site takes this pair, its outputs gated until CLK_50M runs (de25/CLAUDE.md).
+input         PLL_REFCLK,
+input         PLL_REFRST,
+`endif
+
 //Async reset from top-level module.
 //Can be used as initial reset.
 input         RESET,
@@ -129,6 +136,23 @@ output        DDRAM_RD,
 output [63:0] DDRAM_DIN,
 output  [7:0] DDRAM_BE,
 output        DDRAM_WE,
+
+`ifdef MISTER_DE25
+`ifdef MISTER_DE25_DDRAM2
+//DE25: a second port of DDRAM's shape on the board's fabric-side LPDDR4 (1 GiB), which the core has to itself.
+//DDRAM2_ADDR counts 8-byte words from that memory's start. BUSY is high until the memory has calibrated.
+output        DDRAM2_CLK,
+input         DDRAM2_BUSY,
+output  [7:0] DDRAM2_BURSTCNT,
+output [28:0] DDRAM2_ADDR,
+input  [63:0] DDRAM2_DOUT,
+input         DDRAM2_DOUT_READY,
+output        DDRAM2_RD,
+output [63:0] DDRAM2_DIN,
+output  [7:0] DDRAM2_BE,
+output        DDRAM2_WE,
+`endif
+`endif
 
 //SDRAM interface with lower latency
 output        SDRAM_CLK,
