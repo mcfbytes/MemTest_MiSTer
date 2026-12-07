@@ -514,8 +514,18 @@ end
 
 wire [31:0] passcount, failcount;
 `endif
+`ifdef MEMTEST_NESCTL
+// NES_MiSTer's own SDRAM controller under NES-shaped traffic (rtl/tester_nes.sv); without the macro, MemTest's tester
+wire  [3:0] failphase;
+wire  [1:0] tphase;
+tester_nes my_memtst
+(
+	.failphase(failphase),
+	.phase(tphase),
+`else
 tester my_memtst
 (
+`endif
 	.clk(clk_ram),
 `ifdef MISTER_DE25
 	.clk_ph(clk_ram_ph),
@@ -569,9 +579,16 @@ vgaout showrez
 (
 	.clk(videoclk),
 	.scandoubler(scandoubler),
+`ifdef MEMTEST_NESCTL
+	// first digit: the phases that found errors (README.md); second: 8 + the phase running
+	.rez1({failphase, 4'h0, passcount[23:0]}),
+	.rez2(failcount),
+	.rez3(tphase),
+`else
 	.rez1({sdram_sz, passcount[27:0]}),
 	.rez2(failcount),
 	.rez3((sdram_sz == 3) ? ~sdram_chip : 2'b00),
+`endif
 	.bg(6'b000001),
 `ifdef MISTER_DE25
 	.freq({4'hF, freq_bcd}),
