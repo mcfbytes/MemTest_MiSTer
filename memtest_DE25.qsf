@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MemTest on the DE25-Nano (Agilex 5): Quartus Prime Pro 26.3 only (de25/README.md). Build: de25/tools/build.sh memtest_DE25.
-# Tests the board's SDRAM at the PSX core's setting: fixed SDRAM clock and phase (de25/core_casc), CAS latency MEMTEST_CL.
+# Tests the board's SDRAM at the PSX core's setting: fixed SDRAM clock and phase (de25/core_mhz), CAS latency MEMTEST_CL.
 
 set_global_assignment -name TOP_LEVEL_ENTITY de25_top
 set_global_assignment -name LAST_QUARTUS_VERSION "26.3.0 Pro Edition"
@@ -26,10 +26,9 @@ set_global_assignment -name VERILOG_MACRO "MISTER_LW=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW_PAD=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
-# The SDRAM's CAS latency: 2 is the PSX core's at this clock (de25/core_casc), as on the DE10-Nano.
+# The SDRAM's CAS latency: 2 is the PSX core's at this clock (de25/core_mhz), as on the DE10-Nano.
 # The cycle is 9.85 ns against the chip's rated 10 ns at CL2. 3 is the bench alternative.
 set_global_assignment -name VERILOG_MACRO "MEMTEST_CL=2"
-set_global_assignment -name VERILOG_MACRO "MISTER_DE25_CASC=1"
 
 # The shell's clocks first, before any IP's SDC: each IOPLL's SDC derives its clocks from a clock already on V16
 set_global_assignment -name SDC_FILE de25/de25.sdc
