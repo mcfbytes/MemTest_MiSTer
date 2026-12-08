@@ -78,7 +78,9 @@ One loop, repeated forever, about 12 seconds (the passed counter counts loops):
 * **A**: read all 32 MB back the same way and compare.
 * **B**: random traffic, back to back. ch1 takes a random byte, writes its inverse, reads it, writes the true
   value, reads it, then reads the other byte of the word (a refresh). ch0 reads a random byte each slot and ch2
-  every other slot, all compared to the hash.
+  every other slot, all compared to the hash. ch1's byte is never in the last word (bytes 0x1FFFFFE-F): after
+  a write NES's controller marks its cache empty with that word address, so a read of it right after a write
+  returns stale data. NES never addresses that word: all its SDRAM traffic stays below 0x1800000.
 * **C**: 100 ms with one of three patterns, a different one each loop, then the whole 32 MB is read back and
   compared. Pattern 0 (hammer): ch1 alternates between two words in two rows, so the controller never refreshes
   and every other row goes 100 ms without refresh. Pattern 1 (paused): no requests, `refresh` pulsed as a paused

@@ -208,6 +208,11 @@ wire ph_end = (ph == P_B) ? (j == 4 && w == LAST_GRP) :
 
 wire [63:0] rng_n = xs(rng);
 
+// After a write, sdram_nes marks a channel's cache empty with word 0xFFFFFF: a read of that word then returns stale
+// data. NES never addresses it (README.md), so B's write/read-back target stays off it.
+wire [24:0] ba_raw  = rng_n[63:39] & AMASK;
+wire [24:0] ba_next = (ba_raw[24:1] == 24'hFFFFFF) ? (ba_raw ^ 25'd2) : ba_raw;
+
 always @(posedge clk) begin
 	if(since <= HASH_LAT) since <= since + 1'd1;
 	tclk <= tclk + 1'd1;
@@ -225,7 +230,7 @@ always @(posedge clk) begin
 			w <= 0;
 			j <= 0;
 			tclk <= 0;
-			ba <= rng_n[63:39] & AMASK;
+			ba <= ba_next;
 			if(nph == P_LOOP) begin
 				ph <= P_FILL;
 				seed <= seed + 32'h9E3779B9;
@@ -239,7 +244,7 @@ always @(posedge clk) begin
 			if(j == 4) begin
 				j  <= 0;
 				w  <= w + 1'd1;
-				ba <= rng_n[63:39] & AMASK;
+				ba <= ba_next;
 			end
 		end
 		else w <= w + 1'd1;
