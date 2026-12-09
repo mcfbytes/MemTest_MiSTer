@@ -514,7 +514,16 @@ end
 
 wire [31:0] passcount, failcount;
 `endif
-`ifdef MEMTEST_NESCTL
+`ifdef MEMTEST_N64CTL
+// N64_MiSTer's own SDRAM controller under N64-shaped traffic (rtl/tester_n64.sv)
+wire  [3:0] failphase, failflags;
+wire  [1:0] tphase;
+tester_n64 my_memtst
+(
+	.failphase(failphase),
+	.failflags(failflags),
+	.phase(tphase),
+`elsif MEMTEST_NESCTL
 // NES_MiSTer's own SDRAM controller under NES-shaped traffic (rtl/tester_nes.sv); without the macro, MemTest's tester
 wire  [3:0] failphase;
 wire  [1:0] tphase;
@@ -579,7 +588,12 @@ vgaout showrez
 (
 	.clk(videoclk),
 	.scandoubler(scandoubler),
-`ifdef MEMTEST_NESCTL
+`ifdef MEMTEST_N64CTL
+	// first digit: the phases that found errors, second: hang and chip flags (README.md)
+	.rez1({failphase, failflags, passcount[23:0]}),
+	.rez2(failcount),
+	.rez3(tphase),
+`elsif MEMTEST_NESCTL
 	// first digit: the phases that found errors (README.md); second: 8 + the phase running
 	.rez1({failphase, 4'h0, passcount[23:0]}),
 	.rez2(failcount),

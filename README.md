@@ -36,9 +36,9 @@ Board should pass at least 130 MHz clock test. Any higher clock will assure the 
 
 ## DE25-Nano
 
-The DE25-Nano build (`memtest_DE25`) runs one of two testers, picked in `memtest_DE25.qsf`: the
-NES-controller tester (macro `MEMTEST_NESCTL`, the default; next section) or MemTest's own, described
-here. The clock and the SDRAM clock's phase are `de25/core_mhz`'s.
+The DE25-Nano build (`memtest_DE25`) runs one of three testers, picked in `memtest_DE25.qsf`: the
+N64-controller tester (macro `MEMTEST_N64CTL`, the default; last section), the NES-controller tester
+(`MEMTEST_NESCTL`; next section) or MemTest's own, described here. The clock and the SDRAM clock's phase are `de25/core_mhz`'s.
 
 MemTest's own tester checks the board's own SDRAM (128 MB in two chips) at one fixed
 setting, the one the PSX core uses on this board: 101.56 MHz, CAS latency 2, the SDRAM clock at
@@ -100,3 +100,49 @@ margin finding, not an NES failure.
 Variants, by macro in `memtest_DE25.qsf`: `MEMTEST_NES_RCD=2` gives the controller a 2-clock tRCD (NES: 1),
 `MEMTEST_NES_CL=3` CAS latency 3 (NES: 2). The two may add up to 4 at most (the controller's state counter).
 Removing `MEMTEST_NESCTL` builds MemTest's own tester.
+
+### DE25-Nano: the N64-controller tester
+
+`rtl/tester_n64.sv` drives N64_MiSTer's own SDRAM controller (`rtl/sdram_n64.sv`, N64's `rtl/sdram.sv` in its
+DE25 form, unchanged but for its name) the way the N64 core does, at N64's SDRAM clock (`de25/core_mhz`:
+62.5 MHz, the SDRAM clock as a second output at its own phase). It is the bench for the SDRAM clock phase of the
+N64 port. The controller: CAS latency 2, burst 2 (one 32-bit word per access), tRCD 2 clocks, auto precharge on
+every access, its own refresh, both 64 MB chips (`nCS` low chip 0, high chip 1).
+
+N64 drives three ports and this tester the same two N64 uses:
+* **ch1**, N64's SDRamMux: 32-bit reads in bursts, the next word requested when the controller's
+  `ch1_reqprocessed` says the last one was taken, as SDRamMux does; and 32-bit writes with byte enables (the
+  RDP's masked writes, the cart ROM copy). Its writes have auto precharge on both beats.
+* **ch2**, N64's GB ROM download: 32-bit writes, a one-clock request with address and data held until
+  `ch2_ready`. Its first beat has no auto precharge. It loses to ch1 when both wait.
+* ch3 is unused, as in N64.
+
+Each request is a one-clock pulse, as N64's are. Addresses: word index to N64 byte address with the chip, column
+bit 9 and the bank taken from low index bits, so every pass, and the smallest simulation, covers both chips and
+all banks.
+
+One loop, repeated forever (the passed counter counts loops; about 17 s at 128 MB, INFERRED):
+* **Fill** all 128 MB with words from a hash of the word index and the loop's seed: ch1 writes each even word,
+  ch2 the odd one, both in flight at once.
+* **Verify**: ch1 reads everything back in bursts of 1-256 words and compares; meanwhile ch2 rewrites random
+  words with their own value.
+* **B**, 2^19 groups: ch1 writes the inverse of a random word under random byte enables while ch2 writes the
+  inverse of another; ch1 reads both back; both are restored (ch1 and ch2 again) and read back; then ch1 reads a
+  random burst of 1-64 words while ch2 rewrites a random word with its own value.
+* **Verify** again, as the first.
+
+The screen: the passed counter's first digit shows where errors were found (1 a verify, 2 a word ch1 wrote under
+byte enables, 4 a word ch2 wrote, 8 a random burst in B; they add up), its second digit what was found (1 a
+wrong byte from chip 0, 2 from chip 1, 8 an access the controller never finished). The failed counter counts
+wrong bytes and unfinished accesses. The third field is the loop's phase: 0 fill or first verify, 1 B, 3 the last
+verify. C (gamepad B) only resets the test.
+
+How to read a failure:
+* Errors at some phases and none at others: the SDRAM clock phase is outside the window there. Pick the
+  middle of the clean phases for the N64 core.
+* 1, 2 and 8 at every phase, and 4 never: the chips may lose the second beat of a ch1 write, which comes one
+  clock after a write with auto precharge to the same bank. That is the controller, not the phase.
+* Only chip 1 (second digit 2): the second select (`SDRAM_nCS2`) or that chip.
+* An 8 in the second digit: a request that was never answered.
+
+The simulation (iverilog, a timing model of the chips) and the board runs are recorded outside this repository.
