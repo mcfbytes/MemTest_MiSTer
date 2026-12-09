@@ -110,6 +110,21 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 `ifdef MISTER_DE25
 // One fixed IOPLL (de25/core_mhz, de25/rtl/pll.sv): no run-time frequency steps, no auto mode.
 wire clk_ram, clk_ram_ph, locked;
+`ifdef MEMTEST_SNESCTL
+// SNES's clocks: clk_ram = clk_mem, clk_sys = clk_mem / 4 (outclk_1, SNES's CLK_VIDEO, unused here)
+wire clk_sys;
+
+pll pll
+(
+	.refclk(CLK_50M),
+	.rst(1'b0),
+	.outclk_0(clk_ram),
+	.outclk_1(),
+	.outclk_2(clk_sys),
+	.outclk_3(clk_ram_ph),
+	.locked(locked)
+);
+`else
 
 pll pll
 (
@@ -119,6 +134,7 @@ pll pll
 	.outclk_1(clk_ram_ph),
 	.locked(locked)
 );
+`endif
 
 wire [31:0] passcount, failcount;
 
@@ -514,7 +530,20 @@ end
 
 wire [31:0] passcount, failcount;
 `endif
-`ifdef MEMTEST_NESCTL
+`ifdef MEMTEST_SNESCTL
+// SNES_MiSTer's SDRAM controller under SNES-shaped traffic (rtl/tester_snes.sv), requests from clk_sys
+wire  [3:0] failphase, dflags;
+wire  [1:0] tphase;
+wire [15:0] rfs64;
+tester_snes my_memtst
+(
+	.clk_sys(clk_sys),
+	.failphase(failphase),
+	.dflags(dflags),
+	.dfail(),
+	.rfs64(rfs64),
+	.phase(tphase),
+`elsif MEMTEST_NESCTL
 // NES_MiSTer's own SDRAM controller under NES-shaped traffic (rtl/tester_nes.sv); without the macro, MemTest's tester
 wire  [3:0] failphase;
 wire  [1:0] tphase;
@@ -579,7 +608,12 @@ vgaout showrez
 (
 	.clk(videoclk),
 	.scandoubler(scandoubler),
-`ifdef MEMTEST_NESCTL
+`ifdef MEMTEST_SNESCTL
+	// passed: phases with errors, 8 + the phase running, loops; failed: D's flags, refreshes per 64 ms, A-C bad bytes
+	.rez1({failphase, 4'h0, passcount[23:0]}),
+	.rez2({dflags, rfs64, (|failcount[31:12]) ? 12'hFFF : failcount[11:0]}),
+	.rez3(tphase),
+`elsif MEMTEST_NESCTL
 	// first digit: the phases that found errors (README.md); second: 8 + the phase running
 	.rez1({failphase, 4'h0, passcount[23:0]}),
 	.rez2(failcount),

@@ -27,14 +27,24 @@ module pll
 	input  wire rst,
 	output wire outclk_0,
 	output wire outclk_1,
+`ifdef MEMTEST_SNESCTL
+	output wire outclk_2,
+	output wire outclk_3,
+`endif
 	output wire locked
 );
 
 reg [3:0] por = 4'hF;
 always @(posedge refclk) if (por != 4'd0) por <= por - 4'd1;
 
+`ifdef MEMTEST_SNESCTL
+// SNES's four outputs: clk_mem, CLK_VIDEO, clk_sys, and SDRAM_CLK on outclk_3
+de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .outclk_0(outclk_0), .outclk_1(outclk_1),
+	.outclk_2(outclk_2), .outclk_3(outclk_3), .locked(locked));
+`else
 de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .outclk_0(outclk_0), .outclk_1(outclk_1),
 	.locked(locked));
+`endif
 
 endmodule
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MemTest on the DE25-Nano (Agilex 5): Quartus Prime Pro 26.3 only (de25/README.md). Build: de25/tools/build.sh memtest_DE25.
-# Tests the board's SDRAM at a fixed SDRAM clock and phase (de25/core_mhz); MEMTEST_NESCTL picks NES's controller.
+# Tests the board's SDRAM at a fixed SDRAM clock and phase (de25/core_mhz); MEMTEST_SNESCTL picks SNES's controller.
 
 set_global_assignment -name TOP_LEVEL_ENTITY de25_top
 set_global_assignment -name LAST_QUARTUS_VERSION "26.3.0 Pro Edition"
@@ -26,9 +26,11 @@ set_global_assignment -name VERILOG_MACRO "MISTER_LW=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW_PAD=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
-# The tester: NES_MiSTer's SDRAM controller under NES-shaped traffic (rtl/tester_nes.sv, README.md). Without this
-# line, MemTest's own tester and controller (rtl/tester.v), with the CAS latency below.
-set_global_assignment -name VERILOG_MACRO "MEMTEST_NESCTL=1"
+# The tester: SNES_MiSTer's SDRAM controller under SNES-shaped traffic at SNES's clocks (rtl/tester_snes.sv,
+# README.md; de25/core_mhz is SNES's four-output line). SNES_DE25_CH1_LATE=1 builds the late-ch1 arm.
+set_global_assignment -name VERILOG_MACRO "MEMTEST_SNESCTL=1"
+# NES's controller under NES-shaped traffic instead (needs NES's two-output de25/core_mhz); with neither, MemTest's own.
+# set_global_assignment -name VERILOG_MACRO "MEMTEST_NESCTL=1"
 # NES controller variants: MEMTEST_NES_RCD=2 for a 2-clock tRCD (NES: 1), MEMTEST_NES_CL=3 (NES: 2); RCD+CL <= 4.
 # set_global_assignment -name VERILOG_MACRO "MEMTEST_NES_RCD=2"
 # MemTest's own controller's CAS latency: 2 is the PSX core's; 3 is the bench alternative.

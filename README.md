@@ -100,3 +100,41 @@ margin finding, not an NES failure.
 Variants, by macro in `memtest_DE25.qsf`: `MEMTEST_NES_RCD=2` gives the controller a 2-clock tRCD (NES: 1),
 `MEMTEST_NES_CL=3` CAS latency 3 (NES: 2). The two may add up to 4 at most (the controller's state counter).
 Removing `MEMTEST_NESCTL` builds MemTest's own tester.
+
+### DE25-Nano: the SNES-controller tester
+
+`rtl/tester_snes.sv` drives SNES_MiSTer's DE25 SDRAM controller (`rtl/sdram_snes.sv`, SNES's `rtl/sdram.sv`
+unchanged but for its name) the way SNES.sv does, at SNES's clocks (`de25/core_mhz`: clk_mem 85.909091 MHz,
+42.954545 MHz unused, clk_sys 21.477273 MHz, and the SDRAM clock at its own phase). Requests rise on clk_sys
+edges from clk_sys registers, one clk_sys high; ch0's word is checked at the second clk_sys edge after its
+request and ch1's at the third, where the core latches them. The cart download goes through a copy of SNES.sv's
+download block (a refresh two clk_sys after each write, an idle refresh after 64 quiet clocks).
+
+The controller uses chip 0's 32 MB: ch0 (cart ROM) banks 0 and 1, ch1 (WRAM) banks 2 and 3. It reads ch0 only
+when the word changes; a re-read of the same word while `rfs1` is high is its only way to refresh.
+
+One loop, repeated forever (about 9, 12 and 24 seconds in turn; the passed counter counts loops):
+
+* **A**: a cart download of ch0's 16 MB (a word every 4 clk_sys, every 6 in the next loop, with a pause every
+  4096 words), ch1's 16 MB written a word every 2 clk_sys as the WRAM clear writes, then all 32 MB read back
+  (ch0 and ch1 on alternate clk_sys, never paired) and compared with a hash of the address and the loop's seed.
+* **B**: every 4 clk_sys a ch0 read of a random word paired with a ch1 byte access on bank 2, and an unpaired ch0
+  read between. ch1 per group: write the inverse of a byte, read a byte in another row, read the byte back, write
+  the true value, read another row, read it back. A read paired with a write uses the controller's M6/M8 slots; a
+  read paired with a read puts two ACTIVEs one clock (11.64 ns) apart, under the part's 12 ns tRRD.
+* **C**: 1 s shaped as the SA-1: ch0 reads of new words every 2 clk_sys, ch1 groups as in B one clk_sys before a
+  ch0 read every 8, and the S-CPU's refresh window (40 of every 1364 clk_sys) with an occasional re-read.
+* **D**: 1 s of play-shaped traffic on a quarter of the rows (row bits 12:11 zero) with REFRESH only from the
+  S-CPU window (5 re-reads a line); then no command at all for 1, 4 or 16 s (one per loop in turn); then all
+  32 MB read back. Rows the traffic never touched hold their data by REFRESH alone.
+
+The screen: the passed counter's first digit shows the phases that found errors (1 A, 2 B, 4 C, 8 D; they add
+up), its second the phase running (8 A, 9 B, A C, B D). The failed counter has three fields: its first digit is
+D's flags (1 after the 1 s pause, 2 after 4 s, 4 after 16 s, 8 in the play part), the next four digits the
+refreshes in the last 64 ms of D's play part (decimal), the last three the wrong bytes in A to C (hex, FFF
+saturated).
+
+How to read a failure: a phase is clean when A, B and C show no wrong byte; D is a retention and refresh
+measurement, not part of that rule. B alone failing, at every SDRAM clock phase, points at tRRD;
+`SNES_DE25_CH1_LATE=1` in the qsf builds the controller's late-ch1 schedule (three clocks between the ACTIVEs).
+A refresh count under 8192 per 64 ms is a finding to record, not a failure.
