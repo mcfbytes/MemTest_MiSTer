@@ -3,5 +3,8 @@ set_global_assignment -name VERILOG_FILE rtl/sdram.v
 set_global_assignment -name VERILOG_FILE rtl/vgaout.v
 set_global_assignment -name VERILOG_FILE rtl/rnd_vec_gen.v
 set_global_assignment -name VERILOG_FILE rtl/tester.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ddrlat.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ddrlat_vid.sv
+set_global_assignment -name VERILOG_FILE rtl/ddrlat_pll.v
 set_global_assignment -name SDC_FILE memtest.sdc
 set_global_assignment -name SYSTEMVERILOG_FILE memtest.sv

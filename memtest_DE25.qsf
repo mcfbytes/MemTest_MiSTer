@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MemTest on the DE25-Nano (Agilex 5): Quartus Prime Pro 26.3 only (de25/README.md). Build: de25/tools/build.sh memtest_DE25.
-# Tests the board's SDRAM at the PSX core's setting: fixed SDRAM clock and phase (de25/core_casc), CAS latency MEMTEST_CL.
+# This branch builds ddrlat (DDRLAT.md): a DDR traffic bench on DDRAM and DDRAM2 at 125 MHz; the SDRAM tester is not built.
 
 set_global_assignment -name TOP_LEVEL_ENTITY de25_top
 set_global_assignment -name LAST_QUARTUS_VERSION "26.3.0 Pro Edition"
@@ -26,23 +26,32 @@ set_global_assignment -name VERILOG_MACRO "MISTER_LW=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW_PAD=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
-# The SDRAM's CAS latency: 2 is the PSX core's at this clock (de25/core_casc), as on the DE10-Nano.
-# The cycle is 9.85 ns against the chip's rated 10 ns at CL2. 3 is the bench alternative.
-set_global_assignment -name VERILOG_MACRO "MEMTEST_CL=2"
-set_global_assignment -name VERILOG_MACRO "MISTER_DE25_CASC=1"
+set_global_assignment -name VERILOG_MACRO "MEMTEST_DDRLAT=1"
+# the N64 DE25 build's scaler set (N64 de25/SPEC.md section 4.2), so the scaler's load is N64's
+set_global_assignment -name VERILOG_MACRO "MISTER_FB=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_DOWNSCALE_NN=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ALSA=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_VGA_SCALER=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_DOWNSCALE=1"
+# the fabric-side LPDDR4 as DDRAM2 (docs/DE25.md, "A second DDR port"), PSX_DE25.qsf's lines
+set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2=1"
 
 # The shell's clocks first, before any IP's SDC: each IOPLL's SDC derives its clocks from a clock already on V16
 set_global_assignment -name SDC_FILE de25/de25.sdc
 set_global_assignment -name IP_FILE de25/ip/de25_clkgate.ip
-# the IOPLLs (de25/ip/make-ip.sh), at the PSX port's sites outside bank 3A; de25_pll_vid is the 27 MHz video clock
+# the IOPLLs (de25/ip/make-ip.sh), at the PSX port's sites outside bank 3A; de25_pll_vid is the 27 MHz video clock.
+# The memory's controller takes IOPLL_X63_Y0_N84: pll_pix moves to N0, pll_audio to an HVIO IOPLL (docs/DE25_PLL.md)
 set_global_assignment -name IP_FILE de25/ip/de25_pll_ddr.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_pix.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_audio.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_core.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_vid.ip
 set_location_assignment IOPLL_X106_Y53_N346 -to "sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll"
-set_location_assignment IOPLL_X63_Y0_N84    -to "sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll"
-set_location_assignment IOPLL_X63_Y0_N0     -to "sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll"
+set_location_assignment IOPLL_X63_Y0_N0     -to "sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll"
+set_location_assignment IOPLL_X121_Y6_N846  -to "sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll"
+set_global_assignment -name IP_FILE de25/ip/de25_emif_b.ip
+set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/de25_lp4b_pins.tcl
 set_location_assignment IOPLL_X63_Y0_N91    -to "sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll"
 set_location_assignment IOPLL_X106_Y2_N346  -to "sys_top|emu|pll2|pll_vid|de25_pll_vid|tennm_ph2_iopll"
 # Quartus Prime Pro reads .v strictly as Verilog-2001; SystemVerilog-2005 parsing gives the Standard edition's leniency back

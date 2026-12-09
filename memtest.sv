@@ -28,7 +28,9 @@ assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
 assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
+`ifndef MEMTEST_DDRLAT
 assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = 0;
+`endif
 
 assign VGA_SL = 0;
 assign VGA_F1 = 0;
@@ -47,14 +49,31 @@ assign AUDIO_MIX = 0;
 
 assign LED_DISK  = 0;
 assign LED_POWER = 0;
+`ifndef MEMTEST_DDRLAT
 assign LED_USER  = 0;
+`endif
 assign BUTTONS   = 0;
 
 wire [31:0] status;
 wire  [1:0] buttons;
 
 `include "build_id.v" 
-`ifdef MISTER_DE25
+`ifdef MEMTEST_DDRLAT
+// the ddrlat bench (DDRLAT.md): Run starts every phase on the port shown
+localparam CONF_STR = 
+{
+	"DDRLAT;", `SYS_LW_CAPS ";",
+`ifdef MISTER_DE25_DDRAM2
+	"O1,Port,DDRAM2,DDRAM;",
+`endif
+	"O2,Input size,640x480,320x240;",
+	"O3,Page cycle,Off,4 s;",
+	"T4,Run;",
+	"J1,Run,Port,Input size;",
+	"jn,A,B,X;",
+	"V,v",`BUILD_DATE
+};
+`elsif MISTER_DE25
 // fixed clock on the DE25: both of the first two buttons reset the test
 localparam CONF_STR = 
 {
@@ -107,6 +126,185 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 
 ///////////////////////////////////////////////////////////////////
+`ifdef MEMTEST_DDRLAT
+// The ddrlat bench (rtl/ddrlat.sv, DDRLAT.md): 125 MHz DDR master, results shown by rtl/ddrlat_vid.sv.
+// The SDRAM tester is not built here: the SDRAM's pins idle.
+wire clk_1x, clk_2x, locked;
+`ifdef MISTER_DE25
+pll pll(.refclk(CLK_50M), .rst(1'b0), .outclk_0(clk_1x), .outclk_1(clk_2x), .locked(locked));
+`else
+ddrlat_pll pll(.refclk(CLK_50M), .rst(1'b0), .outclk_0(clk_1x), .outclk_1(clk_2x), .locked(locked));
+`endif
+
+assign SDRAM_CLK  = 1'b0;
+assign SDRAM_CKE  = 1'b0;
+assign SDRAM_A    = 13'd0;
+assign SDRAM_BA   = 2'd0;
+assign SDRAM_DQ   = 16'hZZZZ;
+assign {SDRAM_DQML, SDRAM_DQMH, SDRAM_nCS, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nWE} = 6'b111111;
+
+`ifdef MISTER_DE25_DDRAM2
+localparam DL_HAS_B = 1;
+`else
+localparam DL_HAS_B = 0;
+`endif
+
+// controls on CLK_50M: Run, the port, the input size, the page (0-4), the page cycle
+reg   [2:0] dl_page = 0;
+reg         dl_port_t = 0, dl_vm_t = 0, dl_run_t = 0, dl_old_run = 0, dl_old_stb = 0;
+reg  [15:0] dl_old_joy = 0;
+reg  [27:0] dl_cyc = 0;
+wire        dl_port = DL_HAS_B ? ~(status[1] ^ dl_port_t) : 1'b0;
+wire        dl_vm   = status[2] ^ dl_vm_t;
+wire  [2:0] dl_pnext = (dl_page == 3'd4) ? 3'd0 : dl_page + 1'd1;
+wire  [2:0] dl_pprev = (dl_page == 3'd0) ? 3'd4 : dl_page - 1'd1;
+always @(posedge CLK_50M) begin
+	dl_old_run <= status[4];
+	dl_old_stb <= ps2_key[10];
+	dl_old_joy <= joystick_0;
+	if (status[4] & ~dl_old_run) dl_run_t <= ~dl_run_t;
+	if (dl_old_stb != ps2_key[10] && ps2_key[9]) begin
+		case (ps2_key[7:0])
+			'h5a: dl_run_t <= ~dl_run_t;
+			'h74: dl_page <= dl_pnext;
+			'h6b: dl_page <= dl_pprev;
+			'h4d: dl_port_t <= ~dl_port_t;
+			'h2a: dl_vm_t <= ~dl_vm_t;
+			default: ;
+		endcase
+	end
+	if (joystick_0[0] & ~dl_old_joy[0]) dl_page <= dl_pnext;
+	if (joystick_0[1] & ~dl_old_joy[1]) dl_page <= dl_pprev;
+	if (joystick_0[4] & ~dl_old_joy[4]) dl_run_t <= ~dl_run_t;
+	if (joystick_0[5] & ~dl_old_joy[5]) dl_port_t <= ~dl_port_t;
+	if (joystick_0[6] & ~dl_old_joy[6]) dl_vm_t <= ~dl_vm_t;
+	dl_cyc <= (status[3] && dl_cyc != 28'd199_999_999) ? dl_cyc + 1'd1 : 28'd0;
+	if (dl_cyc == 28'd199_999_999) dl_page <= dl_pnext;
+end
+
+// into clk_2x: Run as a toggle, the port and the size as levels, the reset
+reg   [2:0] dl_run_s = 0;
+reg   [1:0] dl_port_s = 0, dl_vm_s = 0, dl_rst_s = 2'b11;
+always @(posedge clk_2x) begin
+	dl_run_s  <= {dl_run_s[1:0], dl_run_t};
+	dl_port_s <= {dl_port_s[0], dl_port};
+	dl_vm_s   <= {dl_vm_s[0], dl_vm};
+	dl_rst_s  <= {dl_rst_s[0], RESET | ~locked};
+end
+
+wire        dl_busy, dl_fb_en;
+wire [10:0] dl_raddr;
+wire [31:0] dl_rdata;
+wire        videoclk;
+
+assign DDRAM_CLK = clk_2x;
+`ifdef MISTER_DE25_DDRAM2
+assign DDRAM2_CLK = clk_2x;
+`endif
+
+ddrlat #(.HAS_B(DL_HAS_B)) ddrlat
+(
+	.clk(clk_2x),
+	.rst(dl_rst_s[1]),
+	.start(dl_run_s[2] ^ dl_run_s[1]),
+	.port(dl_port_s[1]),
+	.in_w(dl_vm_s[1] ? 12'd320 : 12'd640),
+	.in_h(dl_vm_s[1] ? 12'd240 : 12'd480),
+	.busy(dl_busy),
+	.fb_en(dl_fb_en),
+	.rclk(videoclk),
+	.raddr(dl_raddr),
+	.rdata(dl_rdata),
+	.a_busy(DDRAM_BUSY),
+	.a_bc(DDRAM_BURSTCNT),
+	.a_addr(DDRAM_ADDR),
+	.a_dout(DDRAM_DOUT),
+	.a_dv(DDRAM_DOUT_READY),
+	.a_rd(DDRAM_RD),
+	.a_din(DDRAM_DIN),
+	.a_be(DDRAM_BE),
+	.a_we(DDRAM_WE),
+`ifdef MISTER_DE25_DDRAM2
+	.b_busy(DDRAM2_BUSY),
+	.b_bc(DDRAM2_BURSTCNT),
+	.b_addr(DDRAM2_ADDR),
+	.b_dout(DDRAM2_DOUT),
+	.b_dv(DDRAM2_DOUT_READY),
+	.b_rd(DDRAM2_RD),
+	.b_din(DDRAM2_DIN),
+	.b_be(DDRAM2_BE),
+	.b_we(DDRAM2_WE)
+`else
+	.b_busy(1'b1),
+	.b_bc(),
+	.b_addr(),
+	.b_dout(64'd0),
+	.b_dv(1'b0),
+	.b_rd(),
+	.b_din(),
+	.b_be(),
+	.b_we()
+`endif
+);
+
+assign LED_USER = dl_busy;
+
+// the published framebuffer, N64's "Clean HDMI" shape (N64.sv:196-202), during P5 only
+`ifdef MISTER_FB
+assign FB_EN          = dl_fb_en;
+assign FB_FORMAT      = 5'b00110;
+assign FB_WIDTH       = 12'd640;
+assign FB_HEIGHT      = 12'd480;
+assign FB_BASE        = 32'h3100_0000;
+assign FB_STRIDE      = 14'd4096;
+assign FB_FORCE_BLANK = 1'b0;
+`endif
+
+`ifdef MISTER_DE25
+pll2 pll2
+(
+	.refclk(PLL_REFCLK),
+	.rst(PLL_REFRST),
+	.clk_fab(CLK_50M),
+	.outclk_0(videoclk),
+	.locked()
+);
+`else
+vpll vpll
+(
+	.refclk(CLK_50M),
+	.rst(0),
+	.outclk_0(videoclk)
+);
+`endif
+
+assign CLK_VIDEO = videoclk;
+
+reg   [1:0] dl_vm_v = 0, dl_port_v = 0;
+reg   [5:0] dl_page_v = 0;
+always @(posedge videoclk) begin
+	dl_vm_v   <= {dl_vm_v[0], dl_vm};
+	dl_port_v <= {dl_port_v[0], dl_port};
+	dl_page_v <= {dl_page_v[2:0], dl_page};
+end
+
+ddrlat_vid ddrlat_vid
+(
+	.clk(videoclk),
+	.mode(dl_vm_v[1]),
+	.page(dl_page_v[5:3]),
+	.bank(dl_port_v[1]),
+	.raddr(dl_raddr),
+	.rdata(dl_rdata),
+	.ce(CE_PIXEL),
+	.hs(VGA_HS),
+	.vs(VGA_VS),
+	.de(VGA_DE),
+	.r(VGA_R),
+	.g(VGA_G),
+	.b(VGA_B)
+);
+`else
 `ifdef MISTER_DE25
 // One fixed IOPLL (de25/core_casc, de25/rtl/pll.sv): no run-time frequency steps, no auto mode.
 wire clk_ram, clk_ram_ph, locked;
@@ -594,5 +792,6 @@ vgaout showrez
 assign VGA_B  = {4{b}};
 assign VGA_R  = {4{r}};
 assign VGA_G  = {4{g}};
+`endif
 
 endmodule
