@@ -37,7 +37,7 @@ Board should pass at least 130 MHz clock test. Any higher clock will assure the 
 ## DE25-Nano
 
 The DE25-Nano build (`memtest_DE25`) tests the board's own SDRAM (128 MB in two chips) at one fixed
-setting, the one the PSX core uses on this board: 101.56 MHz, CAS latency 2, the SDRAM clock at
+setting, the one the PSX core uses on this board: 101.605 MHz, CAS latency 2, the SDRAM clock at
 180 degrees. A pass here means the memory holds the PSX core's timing. The cycle is 9.85 ns and the
 chip is rated for this latency down to 10 ns.
 
@@ -48,5 +48,7 @@ chip is rated for this latency down to 10 ns.
   all 128 MB. Let it run 10 minutes for a quick check, 1-2 hours to be sure, with the board at the
   temperature it reaches in use.
 * A failure means this board's SDRAM cannot hold that timing, so the PSX core cannot be trusted on it.
+* The clock comes from a PLL of the framework's own on pin BF23 (`de25/core_up`), as the PSX core's does on the
+  framework's route A. A video mode change or a pixel-clock trim does not reach it.
 
 The build and the framework are described in `de25/README.md`.
