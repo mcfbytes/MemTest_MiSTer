@@ -19,11 +19,11 @@
 `default_nettype none
 
 // memtest.sv's `pll` on the DE25: de25_pll_core (de25/core_up), clk_ram and clk_ram at SDRAM_CLK's phase, the PSX
-// core's 101.605263 MHz. Its reference is the framework's pll_up on BF23 (docs/DE25_PLL.md 2.4).
+// core's 101.606405 MHz. Its reference is the framework's pll_up on BF23 (docs/DE25_PLL.md 2.4).
 
 module pll
 (
-	input  wire refclk,     // PLL_UPCLK: pll_up's 52.105263 MHz
+	input  wire refclk,     // PLL_UPCLK: pll_up's 28.295455 MHz
 	input  wire rst,
 	input  wire clk_fab,    // CLK_50M, for por
 	input  wire permit_cal, // PLL_UPLOCKED
