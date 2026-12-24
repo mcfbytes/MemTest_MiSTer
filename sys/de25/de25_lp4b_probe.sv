@@ -22,7 +22,7 @@ module de25_lp4b_probe
 	parameter RND_BITS  = 16       // and 2^RND_BITS operations in each random phase
 )
 (
-	input  wire        clk_br,       // V16, running from user mode: the timer and the EMIF's AXI4-Lite side
+	input  wire        clk_br,       // BF23, running from user mode: the timer and the EMIF's AXI4-Lite side
 	input  wire        ninit_done,   // high until user mode
 	input  wire        clk_axi,      // the EMIF's user clock, running from user mode
 	input  wire        axi_locked,   // its PLL's lock
@@ -430,6 +430,7 @@ ddr_axi4 #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_000
 	.rst(rst_bist),
 	.run(sel_b & bridge_s),
 	.idle(b_idle),
+	.drained(),
 	.oob(b_oob),
 	.rerr(b_rerr),
 	.port_open(b_open),

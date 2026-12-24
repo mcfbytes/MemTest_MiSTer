@@ -2172,6 +2172,9 @@ assign user_in[6] =         USER_IO[6];
 ///////////////////  User module connection ////////////////////////////
 
 wire        clk_sys;
+`ifdef MISTER_LW_WORDS
+wire        lw_words_tick;                    // lw_sys_window's WORDS sweep, for hps_ocram_rx's player
+`endif
 `ifdef OCRAM_RX_PORTS
 // The host-to-core rings' consumer (hps_ocram_rx.sv): ROW records into every osd's osd_buffer, and with the SECTOR
 // tier the FRAME records into one hps_io slot through the window's xsec nets.
@@ -2184,7 +2187,11 @@ wire [1:0] ocram_osd_sel = {io_osd_vga, io_osd_hdmi};
 `endif
 hps_ocram_rx #(.ROWS(OCRAM_OSD_ROWS), .OSD_EN(OCRAM_OSD_EN), .SEC_EN(OCRAM_SEC_EN), .FRAME(OCRAM_SEC_FRAME),
                .GAP(OCRAM_SEC_GAP), .FIO_EN(OCRAM_FIO_EN), .FIO_RING(OCRAM_FIO_RING), .FIO_GAP(OCRAM_FIO_GAP),
-               .MNT_EN(OCRAM_MNT_EN), .MFRAME(OCRAM_MNT_FRAME), .BLKSZ(OCRAM_BLKSZ), .FIO_SELS(OCRAM_FIO_SELS)) ocram_rx
+               .MNT_EN(OCRAM_MNT_EN), .MFRAME(OCRAM_MNT_FRAME), .BLKSZ(OCRAM_BLKSZ), .FIO_SELS(OCRAM_FIO_SELS)
+`ifdef MISTER_LW_WORDS
+               , .WORDS_N(`MISTER_LW_WORDS)
+`endif
+               ) ocram_rx
 (
 	.clk(clk_100m),
 	.clk_sys(clk_sys),
@@ -2323,6 +2330,10 @@ hps_ocram_rx #(.ROWS(OCRAM_OSD_ROWS), .OSD_EN(OCRAM_OSD_EN), .SEC_EN(OCRAM_SEC_E
 	.l_sel(),
 	.l_strobe(),
 	.l_din()
+`endif
+`ifdef MISTER_LW_WORDS
+	,
+	.w_tick(lw_words_tick)                    // the WORDS sweep: C_IDX[1] waits a full one after a record
 `endif
 );
 `endif
@@ -2561,6 +2572,14 @@ hps_lw_bridge hps_lw_bridge
 	.lw_wburst(lw_wburst)
 );
 
+// The WORDS block (MISTER_LW_WORDS = the core's role count): its role table and words, to and from emu.
+`ifdef MISTER_LW_WORDS
+wire [32*`MISTER_LW_WORDS-1:0] lw_words_role, lw_words_rd;
+wire        lw_words_we;
+wire  [3:0] lw_words_wi;
+wire [31:0] lw_words_wd;
+`endif
+
 lw_sys_window #(
 	.PAD_EN(LW_PAD_EN), .EVT_EN(LW_EVT_EN), .OSD_EN(LW_OSD_EN),
 	.SEC_EN(LW_SEC_EN), .SEC_SLOT(LW_SEC_SLOT), .SEC_FRAME(LW_SEC_FRAME), .SEC_GAP(LW_SEC_GAP), .BLKSZ(LW_BLKSZ),
@@ -2571,6 +2590,9 @@ lw_sys_window #(
 	.LANE_EN(LW_LANE_EN),
 	.SEC_EXT(LW_SEC_EXT),
 	.MNT_EXT(LW_MNT_EXT)
+`ifdef MISTER_LW_WORDS
+	, .WORDS_N(`MISTER_LW_WORDS)
+`endif
 ) lw_sys_window
 (
 	.clk(clk_100m),
@@ -2660,6 +2682,15 @@ lw_sys_window #(
 	.xmnt_wr(),
 	.xmnt_lba()
 `endif
+`ifdef MISTER_LW_WORDS
+	,
+	.words_role(lw_words_role),
+	.words_rd(lw_words_rd),
+	.words_we(lw_words_we),
+	.words_wi(lw_words_wi),
+	.words_wd(lw_words_wd),
+	.words_tick(lw_words_tick)
+`endif
 );
 `ifdef LW_SEC_XNETS
 `undef LW_SEC_XNETS
@@ -2744,6 +2775,14 @@ emu emu
 				 clk_100m, clk_ihdmi,
 				 ce_hpix, hde_emu, hhs_fix, hvs_fix, 
 				 io_wait, clk_sys, io_fpga, io_uio, io_strobe, io_wide, io_din, io_dout}),
+`endif
+
+`ifdef MISTER_LW_WORDS
+	.LW_WORDS_ROLE(lw_words_role),
+	.LW_WORDS_RD(lw_words_rd),
+	.LW_WORDS_WE(lw_words_we),
+	.LW_WORDS_WI(lw_words_wi),
+	.LW_WORDS_WD(lw_words_wd),
 `endif
 
 	.VGA_R(r_out),

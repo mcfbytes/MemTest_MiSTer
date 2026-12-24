@@ -14,13 +14,13 @@
 input         CLK_50M,
 
 `ifdef MISTER_DE25
-// V16 running from user mode (CLK_50M starts at the release) and the reset of an IOPLL that takes it.
+// BF23 running from user mode (CLK_50M starts at the release) and the reset of an IOPLL that takes it.
 // An IOPLL at an HVIO site takes this pair, its outputs gated until CLK_50M runs (de25/CLAUDE.md).
 input         PLL_REFCLK,
 input         PLL_REFRST,
 `ifdef MISTER_DE25_CASC
-// A core whose pll takes its reference from pll_pix (de25/core_casc): that clock, and pll_pix's locked for the
-// core IOPLL's permit_cal. The core's PLL sits at an IO96 site (de25/README.md, "A closer core clock").
+// A core pll referenced from pll_pix (de25/core_casc): refused on route A, sys_top_de25 stops elaboration (a core
+// clock may not follow V16's trims); a cascaded core clock comes from pll_up on BF23 (MISTER_DE25_UP, de25/core_up).
 input         PLL_CASCCLK,
 input         PLL_CASCLOCKED,
 `endif
@@ -41,6 +41,16 @@ input         RESET,
 inout [383:0] HPS_BUS,
 `else
 inout  [45:0] HPS_BUS,
+`endif
+
+`ifdef MISTER_LW_WORDS
+// WORDS block (lw_words.sv), MISTER_LW_WORDS = N roles: each role's descriptor {dir[24], protocol[23:16], use[15:0]}
+// (constants) and read value, role i at [32i +: 32]; a write role's store as one pulse, all on clk_sys
+output [32*`MISTER_LW_WORDS-1:0] LW_WORDS_ROLE,
+output [32*`MISTER_LW_WORDS-1:0] LW_WORDS_RD,
+input         LW_WORDS_WE,
+input   [3:0] LW_WORDS_WI,
+input  [31:0] LW_WORDS_WD,
 `endif
 
 //Base video clock. Usually equals to CLK_SYS.

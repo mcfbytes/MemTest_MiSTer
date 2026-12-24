@@ -396,6 +396,13 @@ endgenerate
 `include "sys/ocram_cfg.vh"
 `undef LW_OCRAM_CFG_HPS
 `endif
+// The DE25 build always defines MISTER_LW (Template_DE25.qsf), and hps_io's DE25 text reads registers declared
+// under it, so MISTER_DE25 without MISTER_LW stops the build here.
+`ifdef MISTER_DE25
+`ifndef MISTER_LW
+de25_needs_MISTER_LW de25_lw_guard();
+`endif
+`endif
 // The OCRAM mount slots share the SECTOR tier's feeder and EVT writer, and take the LW save-slot bits.
 `ifdef MISTER_OCRAM_MOUNT0_SLOT
 `ifndef MISTER_OCRAM_SECTOR_SLOT
@@ -407,8 +414,7 @@ ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT ocram_mount0_guard();
 ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT ocram_mount1_guard();
 `endif
 `endif
-// LW_OCRAM_MNT_HPS: the OCRAM mount slots are built (either mount macro, with MISTER_OCRAM). Their block length is
-// MISTER_OCRAM_BLKSZ's (ocram_cfg.vh, default 2), so it must be this instance's BLKSZ, or the build stops here.
+// LW_OCRAM_MNT_HPS: the OCRAM mount slots are built (either mount macro, with MISTER_OCRAM).
 `ifdef MISTER_OCRAM
 `ifdef MISTER_OCRAM_MOUNT0_SLOT
 `define LW_OCRAM_MNT_HPS
@@ -419,10 +425,38 @@ ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT ocram_mount1_guard();
 `endif
 `endif
 `endif
-`ifdef LW_OCRAM_MNT_HPS
+// LW_OCRAM_BLK_HPS: an OCRAM block tier is built (the SECTOR tier or a mount slot, with MISTER_OCRAM). Its block
+// length is MISTER_OCRAM_BLKSZ's (ocram_cfg.vh, default 2; the SECTOR tier declares it in C_K[1]), so it must be this
+// instance's BLKSZ, or the build stops here.
+`ifdef MISTER_OCRAM
+`ifdef MISTER_OCRAM_SECTOR_SLOT
+`define LW_OCRAM_BLK_HPS
+`endif
+`ifdef MISTER_OCRAM_MOUNT0_SLOT
+`ifndef LW_OCRAM_BLK_HPS
+`define LW_OCRAM_BLK_HPS
+`endif
+`endif
+`ifdef MISTER_OCRAM_MOUNT1_SLOT
+`ifndef LW_OCRAM_BLK_HPS
+`define LW_OCRAM_BLK_HPS
+`endif
+`endif
+`endif
+`ifdef LW_OCRAM_BLK_HPS
 generate
 	if (OCRAM_BLKSZ_DECL != BLKSZ) begin : ocram_blksz
 		ocram_blksz_differs_from_hps_io guard();
+	end
+endgenerate
+`endif
+// The OCRAM block tiers' slots are 0-9 and VDNUM at most 10 (1..10 above), so no tier slot is shifted out of the
+// 16-bit slot masks below; an enabled slot above 9, or VDNUM above 10, stops the build here.
+`ifdef MISTER_OCRAM
+generate
+	if (VDNUM > 10 || (OCRAM_SEC_EN && OCRAM_SEC_SLOT > 9) || (OCRAM_MNT0_EN && OCRAM_MNT0_SLOT > 9) ||
+	    (OCRAM_MNT1_EN && OCRAM_MNT1_SLOT > 9)) begin : ocram_slot_range
+		ocram_slot_outside_0_to_9 guard();
 	end
 endgenerate
 `endif
@@ -519,6 +553,12 @@ ocram_uio_needs_MISTER_OCRAM_FIO ocram_uio_guard();
 `endif
 `else
 ocram_uio_needs_MISTER_OCRAM_FIO ocram_uio_guard();
+`endif
+`endif
+// MISTER_OCRAM_FIO_SELS replaces the player's select mask (a core whose FPGA select is not hps_io's): only with UIO.
+`ifdef MISTER_OCRAM_FIO_SELS
+`ifndef MISTER_OCRAM_UIO
+ocram_fio_sels_needs_MISTER_OCRAM_UIO ocram_fio_sels_guard();
 `endif
 `endif
 // MISTER_OCRAM_LANE captures the replies of the download tier's frames into REPLY records on the EVT ring: without
@@ -1331,6 +1371,9 @@ endmodule
 `endif
 `ifdef LW_UIO_FLAGS_X
 `undef LW_UIO_FLAGS_X
+`endif
+`ifdef LW_OCRAM_BLK_HPS
+`undef LW_OCRAM_BLK_HPS
 `endif
 
 //////////////////////////////////////////////////////////////////////////////////
