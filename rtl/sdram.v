@@ -194,6 +194,9 @@ always @ (posedge clk) begin
 
 	if(!id) begin
 		cs2 <= is[4];
+`ifdef MISTER_DE25
+		ba2 <= 2'b00; // LOAD MODE is for the mode register only at BA 0; a restarted test kept the last ACTIVE's 3
+`endif
 
 		if(state == 1) begin
 			case(is[3:0])
