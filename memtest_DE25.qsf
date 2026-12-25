@@ -24,7 +24,6 @@ set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/de25_pins.tcl
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW_PAD=1"
-set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
 # The Si5332 on CAM_I2C: route A's guarded V16 trim and vsync_adjust=2 (docs/DE25-VIDEO-INTERFACE.md)
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_SI5332=1"
