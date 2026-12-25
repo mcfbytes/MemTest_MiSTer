@@ -47,7 +47,7 @@ that, and its UNMEASURED marks have not all been revisited. Claims about behavio
   Quartus container: it generates the clock IP, compiles, and writes the image Main loads, with a manifest.
 - Altera's own HPS design (the "baseline") is fetched, never committed; the DE25 build reuses its HPS and memory
   settings byte for byte, so that every DE25 core keeps the same **HPS IO hash** as the board's boot image. The build
-  measures the hash and prints it; it compares it with an expected value only when `DE25_EXPECT_HPS_IO_HASH` is set.
+  measures the hash, prints it and compares it with generation 1's; `DE25_EXPECT_HPS_IO_HASH=any` turns the comparison off.
 - With `MISTER_DE25_VIDEO` (the Template sets it) the core gets the DE10's HDMI picture through `ascal`, HDMI audio
   and its `DDRAM_*` memory; without it, no picture and no DDR. The board's own 128 MB SDRAM is the core's `SDRAM_*`.
 - A core can also have the board's second LPDDR4 to itself, as a second DDR port (`DDRAM2_*`, off in the Template):
@@ -188,7 +188,8 @@ at offset `0x6A374` (COMPILE: compile 3 and the baseline's own reports; `de25/ma
 | `de25/tools/powerup.py` | Lists every register whose initial value Quartus ignored; stops the build if one that matters is listed. |
 | `de25/tools/clock-ip.py` | Lists the PLLs, clock IP and placed clock gates the design adds (each could change the HPS IO hash). |
 | `de25/tools/stage1.py` | Says whether the shell would still meet timing on a board whose BF23 ran at 100 MHz, so such a board can still measure and refuse the image (section 7). |
-| `de25/tools/port-check.py` | Checks a core's port before and after the compile: no DE10 SDC silently left out (`de25/sdc_disposition`), emu's ports included not copied, every PLL location assignment naming a real instance. |
+| `de25/tools/port-check.py` | Checks a core's port before and after the compile: no DE10 SDC silently left out (`de25/sdc_disposition`), emu's ports included not copied, every PLL location assignment naming a real instance; the DE10 project's macros (`de25/macro_disposition`), the PLL frequencies made (`de25/pll_accept`), the SDRAM pins' I/O registers (`de25/sdram_io.allow`), the DDR ports' clocks, and `SDRAM2_EN` in a dual-SDRAM core. Needs `de25/de10_revision`. |
+| `de25/tools/sta-verdict.sh` | The verdict on the timing report: met or not, clocks without a constraint, constraints that were not applied. |
 | `de25/tools/qfiles.py` | The one reader of a project's file lists, for the other tools. |
 | `de25/tools/stage1.tcl` | A second path listing for `stage1.py`, without stage 2's paths. The build runs it when a full device's stage-2 paths fill the timing report's ten. |
 | `de25/tools/pixclk/` | The study scripts behind docs/DE25-PIXEL-CLOCK.md section 4. |
@@ -205,7 +206,9 @@ adds:
    `SOURCE_TCL_SCRIPT_FILE`, `SDC_FILE`, `IP_FILE`, `set_location_assignment`, `VERILOG_INPUT_VERSION` and
    `QIP_FILE` lines. `SDC_FILE de25/de25.sdc` stays ahead of every `IP_FILE` line, the core's own PLL's included.
    Add the core's own macros (the LW tiers it uses) beside the Template's six.
-2. **Its file list.** Write `de25/files_de25.qip` from the core's `files.qip`, minus anything Cyclone V only.
+2. **Its file list.** Write `de25/files_de25.qip` from the core's `files.qip`, minus anything Cyclone V only. The optional shared
+   files stay in it as they are: `sys/ltc2308.sv`, `sys/sd_card.sv`, `sys/arcade_video.v`, `sys/video_cleaner.sv`. Write the
+   DE10 project's name in `de25/de10_revision`.
 3. **Its PLL.** The DE10's `pll` is a Cyclone V `altera_pll`, which does not exist on the Agilex 5. Replace it with a
    module of the same name and ports around `de25_pll_core`, the IOPLL `make-ip.sh` generates; `de25/rtl/pll.sv` is
    the Template's (one 20 MHz output). Put the core's frequencies in a file `de25/core_mhz`, one per output; an output
@@ -251,6 +254,11 @@ These are the Agilex 5 and Quartus Prime Pro behaviours that break a core that b
 - **No true dual-port RAM on two clocks** [(3)]: the family has none.
 - **A net used before it is declared** becomes a 1-bit or undriven net (Warnings 16746, 16788), above all in
   `generate` blocks. The build lists them in `<rev>.fwdref.txt`; the top bench fails on any implicit net.
+- **Verilog the DE10's Quartus builds is refused** [(E)], one or two sites a run. A variable assigned with both `=` and
+  `<=` in one `always` block is accepted until it is read after both, or assigned with `=` after a `<=` (Error 13361):
+  `p[0] = d; p[1] <= p[0]; p[2] <= p[1];`. Do not only change the `=`: stage 1 would then take `d` a clock later. Give
+  the new value a variable of its own. The others: an assignment above an asynchronous reset's test (13224), and a net
+  named `NULL` (25542). Measured with 187 small modules (`tb/de25/tools/elab.txt`).
 - **Pins in the wrong bank** [(B), (D)]: a pin we add must not sit in an HPS or memory bank, and the baseline's HPS
   and memory pins must stay exactly as Altera made them, or the HPS IO hash changes.
 - **The SDC order** [(S)]: `de25/de25.sdc` must be read before any PLL's own SDC, or the PLL claims the clock pin
@@ -258,6 +266,7 @@ These are the Agilex 5 and Quartus Prime Pro behaviours that break a core that b
 - **The HDMI clock's phase** [(T)]: it must stay inside its timing window (section 8).
 - **A PLL without a site** [(P)]: after a fit, a PLL of ours without a location assignment fails, and so does
   `pll_pix` anywhere but V16's own site.
+- **`pll_audio` at an HVIO site** [(P)] never locks unless the project builds the fabric memory (docs/DE25.md).
 
 ## 6. Building and checking
 
@@ -295,11 +304,14 @@ with fault injection (`tb/de25/top.sh F`, which judges a mutant only after its b
 arms need GHDL 4 or later on the host. Smaller benches: `hdmi.sh` (the ADV7513 set-up), `same16754.sh` (`osd.v`,
 `audio_out.sv` and `mt32pi.sv` behave the same with and without the DE25 edits), `run.sh` (the LW firewall), `run_ddr.sh`
 (`ddr_axi4`), `ascal_ddr.sh` (the real `ascal` on `ddr_axi4`), `f2h_ocram.sh`, `lp4b.sh` (the fabric-side LPDDR4's
-shell path and the `DDRAM`/`DDRAM2` splitter), `pclk.sh` and `si5332.sh` (route A's pixel clock and the Si5332),
+shell path and the `DDRAM`/`DDRAM2` splitter), `pll_guard.sh` and `top.sh S` (a load whose `pll_ddr` or fabric
+EMIF does not start; the first alone, then seen by a host), `pclk.sh` and `si5332.sh` (route A's pixel clock and the Si5332),
 `parity.sh` (the two tops' command decode against `parity.allow`), `static.sh` (pins, connections, mutants; no
 simulator), `manifest.sh` and `powerup.sh`. `de10_same.sh` (Rule B) and `tb/offstate.sh` (Rule A) check the DE10
-text. The cases added with the latest fixes are written and not yet run (UNMEASURED); the owner runs every bench
-once all fixes are in.
+text. `shared.sh`, `sdstat.sh`, `adc.sh`, `uart.sh`, `disk.sh`, `rates.sh`, `save_dirty.sh`, `sdram2.sh` and `tools.sh` cover the
+optional files, the lanes and the build's own checks. The benches need Icarus Verilog 12; a newer development build refuses
+some of the text. `all.sh`, `tb/static.sh` and `de10_same.sh` need this repository's sources or history, and cannot pass in a
+core's tree.
 
 ### 6.4 Build
 
@@ -327,11 +339,12 @@ What lands in `output_files/`:
 
 The build stops on a wrong Quartus version, a wrong baseline, a port-check or lint failure, IP whose input stamp
 is missing or stale, a report that is not this compile's, or HPS IO hash sources that disagree. Timing that is not
-met does not stop it: it finishes and exits 3. Each report's first line is the sha256 of the image it describes.
+met does not stop it: it finishes and exits 3, from every `--from` step. Problems in `<rev>.sta.rpt` (`sta-verdict.sh`), an
+image that is not this sof's, and an SDC message that `de25/sdc_messages.allow` does not list stop the build. Each report's first line is the sha256 of the image it describes.
 
 **The HPS IO hash is a measurement.** The build reads it from three Quartus reports and then parses it out of the
 image itself (`de25/tools/hps_io_hash.py`); they must agree, and the value must appear exactly once in the image. It
-is compared with an expected value only when `DE25_EXPECT_HPS_IO_HASH` is set.
+is compared with generation 1's by default; `DE25_EXPECT_HPS_IO_HASH` names another value, and `any` turns it off.
 
 ### 6.5 Quartus container
 

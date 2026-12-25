@@ -16,6 +16,7 @@
 # reconfiguration port (the parameters are the baseline's sys_pll.ip's, its src/ip/), ports refclk, rst, outclk_N,
 # locked. Their sites are the qsf's location assignments (Template_DE25.qsf), none in bank 3A; no CLOCK_SPINE.
 #   de25_pll_ddr    100 MHz      clk_ddr: ddr_axi4, the F2SDRAM port, ascal's Avalon side, hps_io's clk_100 slot
+#                   with the fabric EMIF also the HVIO reconfiguration port (de25_pll_guard)
 #   de25_pll_pix    148.5 MHz    clk_hdmi: ascal's output, the osd, the ADV7513 pixel bus; M 297 N 5 C 20, with the
 #                   HVIO reconfiguration port (gui_en_hvio_reconf): de25_pclk sets M/N/C per 0x20 frame;
 #                   + 148.5 at PIX_TX_PS: HDMI_TX_CLK, forwarded from the PLL (not a LUT inversion of clk_hdmi)
@@ -27,6 +28,8 @@
 #   de25_pll_vid    de25/vid_mhz a core's second PLL, only when that file exists (the core's own module wraps it)
 #   de25_pll_vid_alt  de25/vid_alt_mhz  a second fixed rate for that clock, only when that file exists (below)
 #   de25_pll_vid_alt2 de25/vid_alt2_mhz a third fixed rate, with de25_clkmux4 in place of de25_clkmux (below)
+#   de25_pll_rate   de25/rate_rows the other clock set of a core with several rates (docs/DE25-RATES.md), from the
+#                   timed row, with the HVIO reconfiguration port when the file has more than one row; and de25_clksel
 #
 # de25/core_up (a core's, optional, in place of de25/core_mhz): `UM UN UC M N C0 C1 ...`, the core's `pll` cascaded
 # from de25_pll_up on BF23 (docs/DE25_PLL.md, "A closer core clock"). de25/core_casc, from pll_pix, is refused.
@@ -35,7 +38,8 @@
 #
 # Every input (REF_MHZ, CORE_MHZ, de25/core_mhz, core_up, vid_mhz, vid_casc, vid_alt_mhz, vid_alt2_mhz, core_casc) is
 # checked before any IP is written. An optional IP whose input is absent (de25_pll_up; de25_pll_vid; de25_pll_vid_alt
-# and de25_clkmux; de25_pll_vid_alt2 and de25_clkmux4; de25_emif_b) is removed with its generated RTL. The run deletes de25/ip/inputs.sha256 first and writes it last
+# and de25_clkmux; de25_pll_vid_alt2 and de25_clkmux4; de25_pll_rate and
+# de25_clksel; de25_emif_b) is removed with its generated RTL. The run deletes de25/ip/inputs.sha256 first and writes it last
 # (de25/ip/inputs-stamp.sh: a sha256 over this script and those inputs), so a run that stops leaves none; build.sh's
 # compile step refuses de25/ip when it is missing or is not the stamp of the inputs as they are now.
 #
@@ -58,6 +62,9 @@
 #                                IP builds this from a few registers and gates ahead of the clock-control block
 # de25_clkmux4 (only with de25/vid_alt2_mhz): NUM_CLOCKS 4, otherwise de25_clkmux's settings; ports inclk0x..inclk3x,
 # clkselect[1:0] (n = inclknx), ena, outclk.
+#
+# de25_clksel (only with de25/rate_rows): de25_clkmux without ENABLE, so soft logic and no clock gate: the shell leaves
+# a place for one selector with ENABLE, not for a set. Ports inclk0x, inclk1x, clkselect, outclk.
 #
 # PIX_TX_PS: HDMI_TX_CLK's phase, ps after clk_hdmi's rising edge, a TIME, kept in every mode (de25_pll_seq rounds it
 # up to the VCO's 1/8 step); route A's site IOPLL_X106_Y53_N346 needs 5400..6000 (lint-a5.sh (T); docs/DE25-VIDEO-INTERFACE.md).
@@ -156,6 +163,22 @@ if [ -s de25/vid_alt2_mhz ]; then
 	[ "$vid_alt" = 1 ] || die "de25/vid_alt2_mhz without de25/vid_alt_mhz"
 	vid_alt2=1; alt2_freqs=$(cat de25/vid_alt2_mhz); freqs_ok de25/vid_alt2_mhz "$alt2_freqs"
 fi
+# a core with several clock rates (de25/rate_rows): the timed row makes de25_pll_rate; pll-rates.py has the full checks
+rate=0
+if [ -e de25/rate_rows ]; then
+	rate=1
+	rate_n=$(awk '{ sub(/#.*/, "") } $1 == "-" || $1 == "T" { n++ } END { print n + 0 }' de25/rate_rows)
+	rate_row=$(awk -v n="$rate_n" '{ sub(/#.*/, "") } $1 == "T" || ($1 == "-" && n == 1) { $1 = $2 = $3 = ""; print }' de25/rate_rows)
+	[ "$(printf '%s\n' "$rate_row" | grep -c '[^[:space:]]')" = 1 ] || die "de25/rate_rows has not exactly one timed row (T)"
+	read -r rt_m rt_n rt_cs <<-EOF
+		$rate_row
+	EOF
+	case $rt_m$rt_n in ''|*[!0-9]*) die "de25/rate_rows: the timed row's M or N is not a whole number";; esac
+	[ -n "$rt_cs" ] || die "de25/rate_rows: the timed row names no output counter"
+	awk -v r="$REF_MHZ" -v m="$rt_m" -v n="$rt_n" 'BEGIN { if (n < 1 || m < 4 || m > 320) exit 1
+		pfd = r / n; vco = pfd * m; if (pfd < 10 || vco < 600 || vco > 3200) exit 1 }' ||
+		die "de25/rate_rows: the timed row is outside an IOPLL's limits"
+fi
 # the fabric EMIF: only when the project's qsf lists its IP (the same test the input stamp makes); its memory clock
 # is 1066.667 MHz, or de25/emif_b_mhz's 1333.333
 emif=0; if sh de25/ip/inputs-stamp.sh --emif; then emif=1; fi
@@ -184,6 +207,7 @@ drop() {
 [ "$vid_alt" = 1 ] || drop de25_pll_vid_alt de25_clkmux
 [ "$vid_alt2" = 1 ] || drop de25_pll_vid_alt2 de25_clkmux4
 [ "$vid_alt2" = 0 ] || drop de25_clkmux
+[ "$rate" = 1 ] || drop de25_pll_rate de25_clksel
 [ "$emif" = 1 ] || drop de25_emif_b
 rm -rf de25/ip/de25_pll_core.ip de25/ip/de25_pll_core
 
@@ -226,7 +250,9 @@ if [ -s de25/ddr_fast_mhz ]; then
 	ddrf=$(cat de25/ddr_fast_mhz); freqs_ok de25/ddr_fast_mhz "$ddrf"
 	case $ddrf in 200|266.666667|320) ;; *) die "de25/ddr_fast_mhz: '$ddrf' is not 200, 266.666667 or 320";; esac
 fi
-freqs="100${ddrf:+ $ddrf}"; mkpll de25_pll_ddr
+# with the fabric EMIF, the HVIO reconfiguration port: de25_pll_guard recalibrates a pll_ddr that does not lock at the start
+freqs="100${ddrf:+ $ddrf}"
+if [ "$emif" = 1 ]; then mkpll de25_pll_ddr --component-parameter=gui_en_hvio_reconf=true; else mkpll de25_pll_ddr; fi
 # mkpll_adv NAME REF M N "C0[@Pps] C1 ..." [ip-deploy arguments]: an IOPLL as mkpll's, with its counters given
 mkpll_adv() {
 	name=$1; ref=$2; m=$3; nn=$4; cs=$5; shift 5; n=0
@@ -289,6 +315,20 @@ if [ "$vid_alt" = 1 ]; then
 		--component-parameter=ENABLE_REGISTER_TYPE=1
 	[ -f de25/ip/$mux.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/$mux.ip" >&2; exit 1; }
 	echo "$prog: de25/ip/$mux.ip written"
+fi
+
+if [ "$rate" = 1 ]; then
+	set --
+	[ "$rate_n" = 1 ] || set -- --component-parameter=gui_en_hvio_reconf=true
+	rm -rf de25/ip/de25_pll_rate.ip de25/ip/de25_pll_rate
+	mkpll_adv de25_pll_rate "$REF_MHZ" "$rt_m" "$rt_n" "$rt_cs" "$@"
+	ip-deploy --component-name=intelclkctrl --output-name=de25_clksel --output-directory=de25/ip \
+		--family="Agilex 5" --part=A5EB013BB23BE4SCS \
+		--component-parameter=NUM_CLOCKS=2 \
+		--component-parameter=GLITCH_FREE_SWITCHOVER=true \
+		--component-parameter=ENABLE=false
+	[ -f de25/ip/de25_clksel.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_clksel.ip" >&2; exit 1; }
+	echo "$prog: de25/ip/de25_clksel.ip written"
 fi
 
 # de25_emif_b (only when the project lists it): the fabric-side LPDDR4's EMIF, "External Memory Interfaces

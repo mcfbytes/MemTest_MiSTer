@@ -42,25 +42,30 @@
 # baseline's line, unchanged, through de25/baseline_hps.tcl) or with another HPS_INITIALIZATION anywhere; (D) the pin
 # delta: de25/baseline_hps.tcl's pin lines not exactly the fetched baseline .qsf's HPS and EMIF lines, or (with a
 # baseline .pin) not its pins and signals (each a port de25_top declares), or (with this build's .pin) an HPS or EMIF
-# row that differs from the baseline's; (B) a pin WE add (de25/de25_pins.tcl) in an HPS or EMIF bank, with an unknown
-# bank, or one the baseline uses for a signal other than the one de25/de25_banks.txt declares our port takes over, or
+# row that differs from the baseline's; (B) a pin WE add (de25/de25_pins.tcl, and de25/de25_sdram2_pins.tcl
+# where the qsf sources it) in an HPS or EMIF bank, with an unknown bank, or one the baseline uses for a signal other than the one de25/de25_banks.txt declares our port takes over, or
 # a .pin whose HPS and EMIF banks lack one de25_banks.txt records (hps-emif-banks: the floor); (S) de25/de25.sdc not
 # listed once in the qsf before its first IP_FILE line, or listed by a qip too (clk_bf23 and clk_v16 must be on their
 # pads before any IOPLL's SDC is read); (T) route A (docs/DE25-VIDEO-INTERFACE.md): de25/ip/make-ip.sh's PIX_TX_PS
 # (HDMI_TX_CLK's phase) not one whole number of ps in 5400..6000 (V16's site IOPLL_X106_Y53_N346), not
 # de25_map.vh's DE25_PIX_TX_PS (de25_pll_seq keeps it in every mode), or not what de25_pll_pix (M 297 N 5 C 20, the
-# HVIO reconfiguration port) is made with, or (after a fit) that output not 148.5 MHz, its phase outside the window
-# or more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (with MISTER_DE25_VIDEO, or when the qsf
-# lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report, or (with MISTER_DE25_VIDEO) no
-# pll_pix outclk1 in it; (P) after a fit, pll_pix anywhere but IOPLL_X106_Y53_N346, pll_audio at an HVIO site on
-# clk50 (it starts at the release), or a count of de25_clkgate instances placed at CLKGATE_ sites that is not the
-# count the sources instantiate (as the build reads them); (U) de25/core_up, the macro
-# MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three or none, de25/core_casc or MISTER_DE25_CASC (a core
-# clock from pll_pix), or (after a fit) pll_up not at an IO96B site; de25/vid_casc with core_up, vid_mhz or no
-# de25_pll_vid.ip, vid_alt2_mhz without its two IP lines, or (after a fit) vid_casc's two PLLs not at IO96B sites.
+# HVIO reconfiguration port) is made with, or (after a fit) that output not 148.5 MHz, its phase outside the window or
+# more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (with MISTER_DE25_VIDEO, or when the qsf lists
+# de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report, or (with MISTER_DE25_VIDEO) no pll_pix
+# outclk1 in it; (P) pll_audio at an HVIO site on clk50 (it starts at the release), by the qsf's location line and
+# again after a fit; after a fit, pll_pix anywhere but IOPLL_X106_Y53_N346, pll_ddr not at an HVIO site with the fabric
+# memory, or a count of de25_clkgate instances placed at CLKGATE_ sites that is not the count the sources instantiate
+# (as the build reads them); (U) de25/core_up, the macro MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three
+# or none, de25/core_casc or MISTER_DE25_CASC (a core clock from pll_pix), or (after a fit) pll_up not at an IO96B site;
+# de25/vid_casc with core_up, vid_mhz or no de25_pll_vid.ip, vid_alt2_mhz without its two IP lines, or (after a fit)
+# vid_casc's two PLLs not at IO96B sites; (E) in ANY file, Verilog that Quartus Prime Pro refuses in elaboration
+# (de25/tools/elab_rules.py: a variable with both kinds of assignment, Error 13361; an assignment outside an
+# asynchronous reset's test, 13224; a net named NULL, 25542); (G) the macro MISTER_DUAL_SDRAM, the qsf's
+# de25/de25_sdram2_pins.tcl and de25/de25_sdram2.sdc not all three or none.
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
-# Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
-# report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
+# finding of (E) under an if over a parameter, a Warning 16746 (an initial value or attribute dropped from a net
+# declared after an implicit use) in the synthesis report, and (4) every NON-ZERO declaration initial value in the
+# shared sys/ files.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 command -v python3 >/dev/null || { echo "lint-a5.sh: python3 not on PATH" >&2; exit 1; }
@@ -91,10 +96,12 @@ def note(m): notes.append(m)
 # ---- the file list and the macros: the project's qsf, its QIP_FILEs read in place (de25/tools/qfiles.py, the one
 # reader of qip/qsf lines: a _FILE line it cannot read is an error)
 sys.path.insert(0, root + '/de25/tools')
+sys.dont_write_bytecode = True
 import qfiles
 import glob as _glob
-_q = sorted(_glob.glob(os.path.join(root, '*_DE25.qpf')))
-PROJ = os.path.basename(_q[0])[:-4] if len(_q) == 1 else 'Template_DE25'   # the one *_DE25.qpf, as build.sh
+_q = [q for q in _glob.glob(os.path.join(root, '*_DE25.qpf')) if not q.endswith('_DS_DE25.qpf')]
+# the one *_DE25.qpf, as build.sh, or the one named (a dual-SDRAM revision, <core>_DS_DE25)
+PROJ = os.environ.get('DE25_PROJECT') or (os.path.basename(_q[0])[:-4] if len(_q) == 1 else 'Template_DE25')
 try:
     QF = qfiles.parse(os.path.join(root, PROJ + '.qsf'), root)
 except (qfiles.QFileError, OSError) as e:
@@ -236,6 +243,29 @@ gate_insts = []
 for f in files:
     scan(f)
 
+# ---- (E) what Quartus Prime Pro refuses in elaboration, one or two sites a run (de25/tools/elab_rules.py)
+import elab_rules
+rd = elab_rules.Reader([e.value for e in QF if e.kind == 'VERILOG_MACRO'], root, ['.', 'sys', 'sys/de25'])
+def at(ns): return ', '.join(map(str, ns[:4])) + (' ...' if len(ns) > 4 else '')
+E_TEXT = {
+    13361: lambda x: '%s has = (line %s) and <= (line %s) in one always block and is %s here' % (
+        x.var, at(x.blk), at(x.nb), 'read' if x.why == 'read' else 'assigned with = after <='),
+    17833: lambda x: 'the memory %s is written with = (line %s) and with <= (line %s) in one always block' % (x.var, at(x.blk), at(x.nb)),
+    13224: lambda x: '%s is assigned outside the reset test of an always block with two edges' % x.var,
+    19544: lambda x: 'if (%s) does not test an edge of its always block, which has two' % x.var,
+    22618: lambda x: 'a case, not an if, heads an always block with two edges',
+    25542: lambda x: 'a net, register or instance named NULL',
+}
+for f in files:
+    if os.path.exists(os.path.join(root, f)):
+        try: found = rd.file(f)
+        except (elab_rules.Parse, IndexError, KeyError, RecursionError) as e:
+            found = []; rd.skipped.append('%s: a file it cannot read (%s)' % (f, type(e).__name__))
+        for x in found:
+            (note if x.param else err)('%s:%d: (E) %s: Quartus Prime Pro\'s Error %d%s' % (
+                x.file, x.line, E_TEXT[x.kind](x), x.kind, ', if the parameter in an if above it allows it' if x.param else ''))
+for m in rd.skipped: note('%s: (E) not checked' % m)
+
 # ---- (1) after synthesis: Warning 16754 in the synthesis report. It names the file by its path (File: ...), or by
 # its name only in the summary table; a path under sys/de25/ or de25/ is ours, the rest of sys/ shared, else the core.
 syn = syn_report or (re.sub(r'\.fit\.rpt$', '.syn.rpt', fit_report) if fit_report else
@@ -299,7 +329,14 @@ if not any(re.fullmatch(r'set_global_assignment\s+-name\s+SOURCE_TCL_SCRIPT_FILE
     err('(H) ' + PROJ + '.qsf does not read de25/baseline_hps.tcl (SOURCE_TCL_SCRIPT_FILE)')
 bh = os.path.join(root, 'de25/baseline_hps.tcl')
 tcl = open(bh).read().splitlines() if os.path.exists(bh) else None
-for name, ls in ((PROJ + '.qsf', qsf), ('de25/de25_pins.tcl', open(os.path.join(root, 'de25/de25_pins.tcl')).read().splitlines())):
+# the pin scripts: de25_pins.tcl, and the second SDRAM bus's where the qsf sources it
+S2 = 'de25/de25_sdram2_pins.tcl'
+S2SRC = r'set_global_assignment\s+-name\s+SOURCE_TCL_SCRIPT_FILE\s+de25/de25_sdram2_pins\.tcl'
+s2_n = sum(1 for l in no_comment(qsf) if re.fullmatch(S2SRC, l))
+PIN_TCL = ['de25/de25_pins.tcl'] + ([S2] if s2_n else [])
+pin_tcl = []
+for f in PIN_TCL: pin_tcl += open(os.path.join(root, f)).read().splitlines()
+for name, ls in ((PROJ + '.qsf', qsf), (' '.join(PIN_TCL), pin_tcl)):
     for l in no_comment(ls):
         if 'HPS_INITIALIZATION' in l: err('(H) %s sets HPS_INITIALIZATION itself: %s' % (name, l))
 if tcl is None:
@@ -432,7 +469,7 @@ for x in proved: print('lint-a5: (D) ' + x)
 
 # ---- (B) the pins we add
 pins, stds = {}, {}
-for l in open(os.path.join(root, 'de25/de25_pins.tcl')):
+for l in pin_tcl:
     m = re.match(r'\s*set_location_assignment\s+PIN_(\w+)\s+-to\s+(\S+)', l)
     if m: pins[m.group(2)] = m.group(1)
     m = re.match(r'\s*set_instance_assignment\s+-name\s+IO_STANDARD\s+"([^"]+)"\s+-to\s+(\S+)', l)
@@ -447,7 +484,7 @@ for l in open(os.path.join(root, 'de25/de25_banks.txt')):
     if f[0] == 'hps-emif-banks': recorded.update(f[1:])
     else: table[f[0]] = {'bank': f[1], 'vcc': f[2], 'sig': f[3], 'ours': f[4]}
 # a .pin written before the pin script's last change cannot name a port added since; it still gives each pin's bank
-stale_pin = ours_rows is not None and os.path.getmtime(own) < os.path.getmtime(os.path.join(root, 'de25/de25_pins.tcl'))
+stale_pin = ours_rows is not None and os.path.getmtime(own) < max(os.path.getmtime(os.path.join(root, f)) for f in PIN_TCL)
 # the HPS and EMIF banks from a .pin (this build's, else the baseline's) are a floor of the recorded ones: a .pin that
 # lacks a recorded bank (a stale or partial one) fails, and the set used is both
 forbidden = set(recorded)
@@ -491,6 +528,18 @@ for port, p in sorted(pins.items(), key=lambda x: x[1]):
                 'over' % (port, p, sig, port))
         elif (ours_rows is not None or base is not None) and row['std'] != std_of(port):
             err('(B) %s (PIN_%s): I/O standard %s, the baseline\'s %s' % (port, p, std_of(port), row['std']))
+
+# ---- (G) the second SDRAM bus: the macro, its pin script and its constraints go together, or 36 pins of JP2 are
+# driven with no location, no I/O registers or no timing
+s2 = ['MISTER_DUAL_SDRAM' in DEFS, s2_n == 1, any(e.kind == 'SDC_FILE' and e.value == 'de25/de25_sdram2.sdc' for e in QF)]
+if len(set(s2)) != 1:
+    err('(G) the macro MISTER_DUAL_SDRAM (%s), the qsf\'s one line sourcing %s (%s) and its SDC_FILE '
+        'de25/de25_sdram2.sdc (%s) do not go together' % ((('present' if s2[0] else 'absent'), S2) + tuple(
+        'present' if x else 'absent' for x in s2[1:])))
+elif s2[0]:
+    regs = [l for l in pin_tcl if re.match(r'set_instance_assignment\s+-name\s+FAST_(OUTPUT|INPUT|OUTPUT_ENABLE)_REGISTER\s+ON\s+-to\s+SDRAM2_', l)]
+    if len(regs) != 3: err('(G) %s: %d of the 3 I/O register assignments on SDRAM2_*' % (S2, len(regs)))
+    print('lint-a5: (G) the second SDRAM bus on JP2: macro, pins, I/O registers and constraints')
 
 # ---- (T) HDMI_TX_CLK's phase: pll_pix outclk1 PIX_TX_PS after clk_hdmi, inside route A's window (make-ip.sh)
 TX_HALF_PS, TX_LO_PS, TX_HI_PS = 3367, 5400, 6000
@@ -538,6 +587,27 @@ alt2 = [os.path.exists(os.path.join(root, 'de25/vid_alt2_mhz')), 'de25/ip/de25_p
 if len(set(alt2)) != 1:
     err('(U) de25/vid_alt2_mhz (%s), the qsf\'s de25/ip/de25_pll_vid_alt2.ip (%s) and de25/ip/de25_clkmux4.ip (%s) '
         'lines do not go together' % tuple('present' if x else 'absent' for x in alt2))
+# a core with several clock rates (docs/DE25-RATES.md): the file, the IP, the qip and, with more than one row, the macro
+rate = [os.path.exists(os.path.join(root, 'de25/rate_rows')), 'de25/ip/de25_pll_rate.ip' in IPS, 'de25/ip/de25_clksel.ip' in IPS,
+        re.search(r'^\s*set_global_assignment\s+-name\s+QIP_FILE\s+"?(\./)?de25/de25_rates\.qip', '\n'.join(no_comment(qsf)), re.M) is not None]
+if len(set(rate)) != 1:
+    err('(U) de25/rate_rows (%s) and the qsf\'s lines for de25_pll_rate.ip (%s), de25_clksel.ip (%s) and de25_rates.qip (%s) '
+        'do not go together' % tuple('present' if x else 'absent' for x in rate))
+rate_n = sum(l.split('#')[0].split()[:1] in (['-'], ['T']) for l in open(os.path.join(root, 'de25/rate_rows'))) if rate[0] else 0
+if (rate_n > 1) != ('MISTER_DE25_RATES' in DEFS):
+    err('(U) de25/rate_rows has %d rows and MISTER_DE25_RATES is %s: the macro goes with more than one row' % (
+        rate_n, 'set' if 'MISTER_DE25_RATES' in DEFS else 'not set'))
+
+# ---- (P) pll_audio's location line: an HVIO IOPLL locks only on a reference that runs from user mode, and sys_top_de25
+# gives it one (clk_br) only with the fabric memory built (docs/DE25.md, "The fabric-side LPDDR4"). Every IO96B site is
+# at X63 (docs/DE25_PLL.md); the check after a fit is below
+AUD_CLK_BR = {'MISTER_DE25_DDRAM2', 'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_LP4B_PROBE'}
+for l in no_comment(qsf):
+    m = re.match(r'set_location_assignment\s+(IOPLL_\w+)\s+-to\s+(.*)', l)
+    if m and re.search(r'\bpll_audio\b|de25_pll_audio', m.group(2)) and not m.group(1).startswith('IOPLL_X63_') and not DEFS & AUD_CLK_BR:
+        err('(P) %s.qsf places pll_audio at %s, an HVIO IOPLL, and without the fabric memory (%s) its reference is '
+            'CLK_50M\'s, which starts at the release: it does not lock. Use a free IO96B site (IOPLL_X63_Y0_N0, N84, N91)' % (
+                PROJ, m.group(1), ', '.join(sorted(AUD_CLK_BR))))
 
 # ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
 fit = fit_report or os.path.join(root, 'output_files', PROJ + '.fit.rpt')
@@ -596,7 +666,7 @@ if os.path.exists(fit):
     # the location assignments of the project (the qsf and the pin script it sources), as (site, target)
     import fnmatch
     plocs = []
-    for l in no_comment(qsf) + no_comment(open(os.path.join(root, 'de25/de25_pins.tcl')).read().splitlines()):
+    for l in no_comment(qsf) + no_comment(pin_tcl):
         m = re.match(r'set_location_assignment\s+(\S+)\s+-to\s+(\S+)', l)
         if m: plocs.append((m.group(1), m.group(2).strip('{}"')))
     def placed(name):
@@ -616,12 +686,19 @@ if os.path.exists(fit):
         print('      outputs %s' % (', '.join('%s at %s' % (f_, ph) for f_, ph in q.get('outs', [])) or '(not reported)'))
         # an HVIO IOPLL locks only on a reference that runs from user mode (de25/CLAUDE.md, Clocks and resets)
         if mine and q.get('type', '').startswith('HVIO'):
-            if re.search(r'(^|\|)pll_audio\|', q['name']) and not DEFS & {'MISTER_DE25_DDRAM2',
-                    'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_LP4B_PROBE'}:
+            if re.search(r'(^|\|)pll_audio\|', q['name']) and not DEFS & AUD_CLK_BR:
                 err('(P) PLL %s fitted at %s, an HVIO IOPLL, and its reference is CLK_50M\'s (it starts at the release): '
                     'such an IOPLL does not lock' % (q['name'], q.get('site', '?')))
             elif re.search(r'(^|\|)emu\|', q['name']):
                 print('      an HVIO IOPLL: the core gives it PLL_REFCLK and PLL_REFRST, not CLK_50M, and gates its outputs')
+        # with the fabric memory de25_pll_guard recalibrates pll_ddr, and only an HVIO IOPLL has that port
+        if (mine and re.search(r'(^|\|)pll_ddr\|', q['name']) and not q.get('type', '').startswith('HVIO')
+                and DEFS & {'MISTER_DE25_DDRAM2', 'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_LP4B_PROBE'}):
+            err('(P) PLL %s fitted at %s (%s): with the fabric memory it needs an HVIO site (its reconfiguration port)' % (
+                q['name'], q.get('site', '?'), q.get('type', '?')))
+        if mine and rate_n > 1 and re.search(r'\|de25_pll_rate(\||$)', q['name']) and not q.get('type', '').startswith('HVIO'):
+            err('(P) %s fitted at %s (%s): only an HVIO IOPLL has the reconfiguration port' % (
+                q['name'], q.get('site', '?'), q.get('type', '?')))
         if mine and re.search(r'(^|\|)pll_up\|', q['name']) and not q.get('type', '').startswith('IO96B'):
             err('(U) pll_up fitted at %s (%s): a cascade\'s upstream needs an IO96B site' % (q.get('site', '?'), q.get('type', '?')))
         if (mine and casc_file and re.search(r'\|de25_pll_(core|vid)(\||$)', q['name'])

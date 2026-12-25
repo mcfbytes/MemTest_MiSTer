@@ -116,6 +116,17 @@ module de25_top
 	output wire         SDRAM_nCS2,
 	output wire         SDRAM_CLK,
 	output wire         SDRAM_CKE,
+`ifdef MISTER_DUAL_SDRAM
+	// MiSTer's 3.3 V SDRAM module on the GPIO 1 header (JP2; de25/de25_sdram2_pins.tcl): the core's SDRAM2_* ports
+	output wire  [12:0] SDRAM2_A,
+	inout  wire  [15:0] SDRAM2_DQ,
+	output wire   [1:0] SDRAM2_BA,
+	output wire         SDRAM2_nWE,
+	output wire         SDRAM2_nCAS,
+	output wire         SDRAM2_nRAS,
+	output wire         SDRAM2_nCS,
+	output wire         SDRAM2_CLK,
+`endif
 
 	// the ADV7513 (manual table 3-14), 3.3 V: sys_top_de25 drives them with the video macro, else they idle
 	output wire         HDMI_TX_CLK,
@@ -134,6 +145,9 @@ module de25_top
 	// the MIPI connector's I2C (manual table 3-7), the Si5332's at 0x6A, 3.3 V; released without MISTER_DE25_SI5332
 	inout  wire         CAM_I2C_SCL,
 	inout  wire         CAM_I2C_SDA,
+
+	// the TLA2518 ADC (manual table 3-17), 3.3 V: SCK, SDO, SDI, CS_n; released by a core that does not use it
+	inout  wire   [3:0] ADC_BUS,
 
 	// the HPS EMIF, under the baseline's names
 	input  wire         emif_hps_emif_ref_clk_0_clk,
@@ -1003,6 +1017,16 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.SDRAM_nCS2(SDRAM_nCS2),
 	.SDRAM_CLK(SDRAM_CLK),
 	.SDRAM_CKE(SDRAM_CKE),
+`ifdef MISTER_DUAL_SDRAM
+	.SDRAM2_A(SDRAM2_A),
+	.SDRAM2_DQ(SDRAM2_DQ),
+	.SDRAM2_BA(SDRAM2_BA),
+	.SDRAM2_nWE(SDRAM2_nWE),
+	.SDRAM2_nCAS(SDRAM2_nCAS),
+	.SDRAM2_nRAS(SDRAM2_nRAS),
+	.SDRAM2_nCS(SDRAM2_nCS),
+	.SDRAM2_CLK(SDRAM2_CLK),
+`endif
 
 	.HDMI_TX_CLK(HDMI_TX_CLK),
 	.HDMI_TX_D(HDMI_TX_D),
@@ -1017,7 +1041,8 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.HDMI_LRCLK(HDMI_LRCLK),
 	.HDMI_I2S(HDMI_I2S),
 	.CAM_I2C_SCL(CAM_I2C_SCL),
-	.CAM_I2C_SDA(CAM_I2C_SDA)
+	.CAM_I2C_SDA(CAM_I2C_SDA),
+	.ADC_BUS(ADC_BUS)
 `ifdef MISTER_DE25_DDRAM2_CPU
 	,
 	.h2f_ram_nr_ev(h2f_ram_nr_ev)

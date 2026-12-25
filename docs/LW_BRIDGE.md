@@ -470,7 +470,9 @@ shared interrupt 47 + *k*, and no two entries name the same ordinal.
 | 1 | `f2h_irq[8]` | 48 | SECTOR |
 | 2 | `f2h_irq[9]` | 49 | EVT |
 | 3 | `f2h_irq[10]` | 50 | LANE |
-| 4-15 | `f2h_irq[11]`-`[22]` | 51-62 | framework kinds to come |
+| 4, 5 | `f2h_irq[11]`, `[12]` | 51, 52 | the OCRAM mailbox's EVT ring and mark line ([OCRAM_MAILBOX.md](OCRAM_MAILBOX.md)) |
+| 6-14 | `f2h_irq[13]`-`[21]` | 53-61 | framework kinds to come |
+| 15 | `f2h_irq[22]` | - (39 on the DE25) | the DE25's serial port ([DE25-UART.md](DE25-UART.md)); free on the DE10 |
 | 16-31 | `f2h_irq[23]`-`[38]` | 63-78 | a core's own kinds |
 
 A line is a register, high while the enable is set, its entry's LINE_EN bit is set and its CAUSE word is non-zero;
@@ -533,6 +535,8 @@ One store **is** one SPI set-command: a full 32-bit word (all four byte enables)
   word and an SPI word write the same register in the same `clk_sys` cycle, the LW word wins (both are latest-wins
   levels, so this only decides which of two simultaneous values stands). Without `MISTER_LW_KBM`, keys, mouse and analog
   triggers (`0x04`, `0x05`, `0x46`) stay on SPI; every other opcode does in every build.
+- **Force feedback (`0x45`) stays on SPI in every build**, `MISTER_DISABLE_SPI_EVT` included: it is a read of the
+  core, only a core with `hps_io`'s `FFB` = 1 answers it, and the main host reads a player at most once every 8 ms.
 - **Guards:** `MISTER_LW_KBM` without `MISTER_LW_PAD` stops the build at `lw_kbm_needs_MISTER_LW_PAD`, and on a core
   whose `hps_io` has `PS2DIV` set at `lw_kbm_on_a_PS2DIV_core` (its keys are byte streams into its PS/2 devices);
   `MISTER_DISABLE_SPI_KBM` without `MISTER_LW_KBM` at `spi_kbm_off_needs_MISTER_LW_KBM`.
@@ -938,7 +942,7 @@ and have no presence bit.
 | `[377]`, `[378]`, `[379]` | from core | presence, constant 1: the primary's mux; save slot 0's; save slot 1's |
 | `[380]`, `[381]` | from core | SECTOR's commit mark (`hps_io`, with `MISTER_LW_SECTOR_SLOT` or `MISTER_OCRAM_SECTOR_SLOT`); presence, constant 1: the mark |
 | `[382]` | to core | the OCRAM events tier's take (`sys_top` drives it, `hps_io` reads it, with `MISTER_OCRAM_EVT`); nothing else drives it |
-| `[383]` | - | reserved: nothing drives it; every reader ignores it |
+| `[383]` | from core | DE25-Nano only (`MISTER_DE25`): 1 in a cycle without a write to the core's save memory (`hps_io`'s `save_idle`, SAVE_STAT in docs/DE25.md). On the DE10 reserved: nothing drives it, every reader ignores it |
 
 A core must not drive constants on `[383:382]`.
 
@@ -1058,9 +1062,10 @@ Re-run the testbench after any `sys/` merge.
 
 ## Revision and validation
 
-- **Template base:** MiSTer-devel/Template_MiSTer `e901a9f` (2026-11-03). This branch applies the LW changes to
+- **Template base:** MiSTer-devel/Template_MiSTer `d6324f2` (2026-11-20). This branch applies the LW changes to
   that revision's own `sys/`; its `hps_io` (FFB, analog triggers) is newer than the one the framework was first
-  built on.
+  built on. Menu_MiSTer `8c49b26` (2026-12-03, "Update sys.") and TSConf_MiSTer (2026-12-10) carry the same `sys/`,
+  file for file (checked 2026-12-24).
 - **Register map:** the blocks' registers are those of a build validated on a DE10-Nano on 2026-10-25, which
   covered pads, the OSD image, SECTOR (CD and save slots) and the status line, except where this document
   states otherwise: CAUSE words clear by write-one and carry no class tag, a store is a single-beat write, PAD is

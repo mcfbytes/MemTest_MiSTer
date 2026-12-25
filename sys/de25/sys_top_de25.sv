@@ -64,6 +64,7 @@
 // MISTER_DE25_DDRAM2_SELF_HOLD (with DDRAM2): RESET does not wait for calibration; the core holds what uses DDRAM2.
 // MISTER_DE25_DDRAM2_LL, MISTER_DE25_DDRAM_LL: that port's core client is ddr_ll (docs/DE25-DDR-LATENCY.md).
 // MISTER_DE25_DDRAM2_FAST (with DDRAM2_LL): the fabric EMIF's port on pll_ddr's second output (de25/ddr_fast_mhz).
+// MISTER_DE25_RATES: a core that reconfigures a PLL of its own; _BENCH: its page can force a row (docs/DE25-RATES.md).
 // MISTER_DE25_DDRAM2_AP (with DDRAM2_LL): the memory closes the row after each read of one line.
 `ifdef MISTER_DE25_DDRAM2
 `define DE25_LP4B
@@ -244,6 +245,19 @@ module sys_top_de25
 	output wire         SDRAM_CLK,
 	output wire         SDRAM_CKE,
 
+`ifdef MISTER_DUAL_SDRAM
+	// MiSTer's 3.3 V SDRAM module on the GPIO 1 header (JP2; banks 6A and 6B): the core's SDRAM2_* ports. The module makes its
+	// second select itself (~nCS); its DQM are A[12:11] and its CKE is tied high. Every pin is Z while SDRAM2_EN is 0
+	output wire  [12:0] SDRAM2_A,
+	inout  wire  [15:0] SDRAM2_DQ,
+	output wire   [1:0] SDRAM2_BA,
+	output wire         SDRAM2_nWE,
+	output wire         SDRAM2_nCAS,
+	output wire         SDRAM2_nRAS,
+	output wire         SDRAM2_nCS,
+	output wire         SDRAM2_CLK,
+`endif
+
 	// the ADV7513 (manual table 3-14; 3.3 V pins): driven with the video macro, else idle (low, the I2C released)
 	output wire         HDMI_TX_CLK,
 	output wire  [23:0] HDMI_TX_D,
@@ -258,7 +272,8 @@ module sys_top_de25
 	output wire         HDMI_LRCLK,
 	output wire         HDMI_I2S,
 	inout  wire         CAM_I2C_SCL,  // the Si5332's I2C (MISTER_DE25_SI5332), open drain
-	inout  wire         CAM_I2C_SDA
+	inout  wire         CAM_I2C_SDA,
+	inout  wire   [3:0] ADC_BUS       // the core's ADC_BUS: sys/ltc2308.sv speaks to the board's TLA2518
 `ifdef DE25_LP4B_PINS
 	// the fabric-side LPDDR4 (bank B, I/O bank 2A): de25_lp4b's, or the bench's de25_lp4b_probe's
 	,
@@ -312,9 +327,6 @@ de25_needs_MISTER_LW de25_lw_guard();
 `ifndef MISTER_DE25_VIDEO
 de25_OCRAM_needs_MISTER_DE25_VIDEO de25_ocram_guard();
 `endif
-`endif
-`ifdef MISTER_DUAL_SDRAM
-de25_has_no_dual_sdram de25_dual_guard();
 `endif
 
 // The link front's local macros, as sys_top.v derives them; undefined at the end of this file.
@@ -469,6 +481,10 @@ wire [31:0] xsec_lba;
 wire  [1:0] xmnt_en, xmnt_ack, xmnt_hps_ack, xmnt_rd, xmnt_wr;
 wire [63:0] xmnt_lba;
 `endif
+`ifdef MISTER_OCRAM_DISK
+// the disk lane's lines to hps_io (HPS_BUS[131:95], through the window's xsec and xmnt inputs)
+wire [36:0] dk_lane;
+`endif
 `ifdef MISTER_OCRAM_OSD
 wire        ocram_osd_we;
 wire [12:0] ocram_osd_addr;
@@ -524,7 +540,11 @@ wire [13:0] fb_stride;
 `ifdef MISTER_DE25_VIDEO
 // the video, audio and DDR path (DESIGN.md 2.5, 2.6): declared here, used from the command arms on
 wire        clk_hdmi, clk_hdmi_tx, clk_audio;   // clk_hdmi_tx: pll_pix's outclk1 (PIX_TX_PS), HDMI_TX_CLK
-wire        ddr_locked, pix_locked, aud_locked;
+wire        ddr_lock, pix_locked, aud_locked;
+wire        ddr_recal;           // de25_pll_guard (clk_br): pll_ddr is being recalibrated, or is given up
+wire        ddr_locked = ddr_lock & ~ddr_recal;   // pll_ddr's lock as every reset below sees it
+wire        ddr_dead;            // clk_br: pll_ddr will not lock in this configuration
+wire        ddr_ran_s;           // clk_br: the DDR master has been out of reset with RUN since configuration
 wire        rst_ddr, rst_hdmi, rst_aud;
 wire        scan_en;             // the scan-out block's framebuffer, as clk_sys holds it
 wire [31:0] scan_base;
@@ -621,10 +641,37 @@ wire led_d =  led_disk[1]  ? ~led_disk[0]  : ~(led_disk[0] | gp_out[29]);
 wire led_u = ~led_user;
 
 // DE10's board LED map; the DE25 LEDs' polarity is unmeasured.
+`ifndef MISTER_DUAL_SDRAM
 assign LED = (led_overtake & led_state) | (~led_overtake & {1'b0,led_locked,1'b0, ~led_p, 1'b0, ~led_d, 1'b0, ~led_u});
+
+`else
+wire      sdr2_blink;                // LED[7] blinks while this build's second SDRAM bus is off
+assign LED = (led_overtake & led_state) | (~led_overtake & {sdr2_blink,led_locked,1'b0, ~led_p, 1'b0, ~led_d, 1'b0, ~led_u});
+`endif
 
 // No I/O board on this board: the digital-I/O flag is SW[3], as on a DE10 without one.
 wire io_dig = SW[3];
+
+`ifdef MISTER_DUAL_SDRAM
+// SDRAM2_EN: SW[3], as sys_top.v's io_dig. No pin tells that a module is fitted, so the owner says so with the switch.
+// Taken as it stands when the fabric is released; later a rise waits for 21 ms of it, a fall does not.
+reg  [2:0] sdr2_sw  `DE25_I(3'd0);
+reg  [2:0] sdr2_por `DE25_I(3'd0);
+reg [24:0] sdr2_cnt `DE25_I(25'd0);
+reg [19:0] sdr2_deb `DE25_I(20'd0);
+reg        sdr2_en  `DE25_I(1'b0);
+always @(posedge clk50) begin
+	sdr2_sw  <= {sdr2_sw[1:0], io_dig};
+	sdr2_cnt <= sdr2_cnt + 25'd1;
+	if (~&sdr2_por) sdr2_por <= sdr2_por + 3'd1;
+	sdr2_deb <= sdr2_sw[2] ? sdr2_deb + {19'd0, ~&sdr2_deb} : 20'd0;
+	sdr2_en  <= sdr2_sw[2] & (sdr2_en | sdr2_por == 3'd5 | &sdr2_deb);
+	if (rst_50) begin
+		sdr2_sw <= 3'd0; sdr2_por <= 3'd0; sdr2_deb <= 20'd0; sdr2_en <= 1'b0; sdr2_cnt <= 25'd0;
+	end
+end
+assign sdr2_blink = ~sdr2_en & sdr2_cnt[24];
+`endif
 
 // The keys, debounced as sys_top.v does it (a sample every 100,001 clk50 cycles, eight equal samples). The board
 // debounces them too (manual §3.7.1).
@@ -1160,6 +1207,11 @@ MISTER_DE25_DDRAM2_FB_needs_MISTER_DE25_DDRAM2 de25_ddram2_fb_guard();
 MISTER_DE25_DDRAM2_SELF_HOLD_needs_MISTER_DE25_DDRAM2 de25_ddram2_self_hold_guard();
 `endif
 `endif
+`ifdef MISTER_DE25_RATES
+`ifndef MISTER_DE25_VIDEO
+MISTER_DE25_RATES_needs_MISTER_DE25_VIDEO de25_rates_guard();
+`endif
+`endif
 `ifdef MISTER_DE25_DDRAM2_LL
 `ifndef MISTER_DE25_DDRAM2
 MISTER_DE25_DDRAM2_LL_needs_MISTER_DE25_DDRAM2 de25_ddram2_ll_guard();
@@ -1193,6 +1245,7 @@ wire        cram_nr_ev = 1'b0;
 `endif
 wire        cram_ready, cram_fail, cram_rerr, cram_core_open;
 wire [15:0] cram_tcal;
+wire [12:0] cram_diag;
 reg         cram_nr_q      `DE25_I(1'b0);   // CRAM_STAT bit 0
 reg         cram_ready_lwx `DE25_I(1'b0);   // cram_ready, registered for its crossing to clk_lw
 always @(posedge clk_br) begin
@@ -1206,7 +1259,7 @@ always @(posedge clk_br) begin
 	end
 end
 wire  [1:0] cram_st   = {cram_fail, cram_ready};
-wire [31:0] cram_stat = {cram_tcal, 13'd0, cram_core_open, cram_rerr, cram_nr_q};
+wire [31:0] cram_stat = {cram_tcal, cram_diag, cram_core_open, cram_rerr, cram_nr_q};
 `else
 wire  [1:0] cram_st   = 2'd0;
 wire [31:0] cram_stat = 32'd0;
@@ -1269,6 +1322,18 @@ wire [31:0] win_rdata;
 wire        win_write, win_wburst;   // lw_gp: the firewall's stores outside the shell page, while released
 wire [31:0] sysw_rdata;              // lw_sys_window's word
 wire        sysw_write, sysw_wburst; // the stores lw_sys_window takes
+// MISTER_DE25_UART: page 0x1_8000 is de25_uart's (docs/DE25-UART.md), in front of every other page's word
+wire        uart_rsel, uart_wsel, uart_irq;
+wire [31:0] uart_rdata;
+`ifdef MISTER_DE25_UART
+localparam [31:0] DE25_CAP_SER = 32'd1 << `DE25_CAP_UART;
+`else
+localparam [31:0] DE25_CAP_SER = 32'd0;
+assign uart_rsel  = 1'b0;
+assign uart_wsel  = 1'b0;
+assign uart_irq   = 1'b0;
+assign uart_rdata = 32'd0;
+`endif
 
 // Stage 2's side of lw_gp's port (DESIGN.md 2.4, "Who decodes what"): page 0x1_2000 (DE25_FB_PAGE) is the scan-out
 // block, under MISTER_DE25_VIDEO; everything else is lw_sys_window's. Without the macro the page is the window's,
@@ -1288,9 +1353,21 @@ localparam [31:0] DE25_CAP_SI = 32'd1 << `DE25_CAP_SI5332;
 `else
 localparam [31:0] DE25_CAP_SI = 32'd0;
 `endif
+// page 0x1_5000 (DE25_RATE_PAGE): a core with several clock rates (de25_rate_shell, docs/DE25-RATES.md)
+`ifdef MISTER_DE25_RATES
+localparam [31:0] DE25_CAP_RT = 32'd1 << `DE25_CAP_RATES;
+wire        rate_rsel = (lw_raddr[20:12] == `DE25_RATE_PAGE);
+wire        rate_wsel = (lw_waddr[20:12] == `DE25_RATE_PAGE);
+wire [31:0] rate_rdata;
+wire [31:0] sysr_rdata = rate_rsel ? rate_rdata : sysw_rdata;
+`else
+localparam [31:0] DE25_CAP_RT = 32'd0;
+wire        rate_wsel = 1'b0;
+wire [31:0] sysr_rdata = sysw_rdata;
+`endif
 localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_DDR) | (32'd1 << `DE25_CAP_HDMI) |
                               (32'd1 << `DE25_CAP_AUDIO) | (32'd1 << `DE25_CAP_HDMI_CTL) | DE25_CAP_CRAM |
-                              (32'd1 << `DE25_CAP_PCLK) | DE25_CAP_SI;
+                              (32'd1 << `DE25_CAP_PCLK) | DE25_CAP_SI | DE25_CAP_RT | (32'd1 << `DE25_CAP_SAVE);
 // page 0x1_3000 (DE25_PCLK_PAGE): de25_pclk's, read in place of the scan-out block's page
 wire        pclk_rsel = (lw_raddr[20:12] == `DE25_PCLK_PAGE);
 wire        pclk_wsel = (lw_waddr[20:12] == `DE25_PCLK_PAGE);
@@ -1308,13 +1385,13 @@ wire [15:0] fbr_stride;
 wire        lp4b_rsel = (lw_raddr[20:12] == `DE25_LP4B_PAGE);
 wire        lp4b_wsel = (lw_waddr[20:12] == `DE25_LP4B_PAGE);
 wire [31:0] lp4b_rdata;
-assign win_rdata   = fbr_rsel ? fbr_rdata : lp4b_rsel ? lp4b_rdata : sysw_rdata;
-assign sysw_write  = win_write  & ~fbr_wsel & ~lp4b_wsel;
-assign sysw_wburst = win_wburst & ~fbr_wsel & ~lp4b_wsel;
+assign win_rdata   = fbr_rsel ? fbr_rdata : lp4b_rsel ? lp4b_rdata : sysr_rdata;
+assign sysw_write  = win_write  & ~fbr_wsel & ~lp4b_wsel & ~rate_wsel;
+assign sysw_wburst = win_wburst & ~fbr_wsel & ~lp4b_wsel & ~rate_wsel;
 `else
-assign win_rdata   = fbr_rsel ? fbr_rdata : sysw_rdata;
-assign sysw_write  = win_write  & ~fbr_wsel;
-assign sysw_wburst = win_wburst & ~fbr_wsel;
+assign win_rdata   = fbr_rsel ? fbr_rdata : sysr_rdata;
+assign sysw_write  = win_write  & ~fbr_wsel & ~rate_wsel;
+assign sysw_wburst = win_wburst & ~fbr_wsel & ~rate_wsel;
 `endif
 
 wire [15:0] scan_frames;
@@ -1426,20 +1503,30 @@ de25_lp4b_probe lp4b
 );
 `endif
 `else
-localparam [31:0] DE25_CAPS = 32'd1 << `DE25_CAP_PAIR;
+localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_SAVE);
 assign win_rdata   = sysw_rdata;
 assign sysw_write  = win_write;
 assign sysw_wburst = win_wburst;
 `endif
+wire  [1:0] save_stat;               // lw_gp's SAVE_STAT word and its clear, on clk_br
+wire        save_clr;
 wire        ddr_run;
 `ifdef MISTER_DE25_VIDEO
 wire        ddr_run_d, ddr_idle_d;   // ddr_axi4's run and idle (clk_ddr_f) and their clk_br crossings
-wire        ddr_idle;
+wire        ddr_idle_s;
 lw_sync #(.W(1)) ddr_run_sync(.clk(clk_ddr_f), .d(ddr_run), .q(ddr_run_d));
-lw_sync #(.W(1)) ddr_idle_sync(.clk(clk_br), .d(ddr_idle_d), .q(ddr_idle));
+lw_sync #(.W(1)) ddr_idle_sync(.clk(clk_br), .d(ddr_idle_d), .q(ddr_idle_s));
+// Idle too: a master never out of reset with RUN issued nothing, and with RUN 0 for 64 cycles it cannot start
+// (ddr_idle_d is 0 in its reset, which does not end without pll_ddr's lock; docs/DE25.md, "Run and idle").
+reg   [6:0] run0_n    `DE25_I(7'd0);
+wire        ddr_idle  = ddr_idle_s | (run0_n[6] & ~ddr_ran_s);
+always @(posedge clk_br) begin
+	if (rst_br | ddr_run) run0_n <= 7'd0;
+	else if (~run0_n[6])  run0_n <= run0_n + 1'd1;
+end
 // DDR_STAT (shell word 0x01C, from shell version 2) on clk_br: the three bits cross from their clk_ddr_f register
 // dstat_lwx through lw_sync, the oob count through one lw_xfer (its hold register lwsrc_d), so its 16 bits arrive
-// together. Before the release rst_ddr holds them at 0.
+// together. Before the release rst_ddr holds them at 0. Bits 31:19, the PLLs' (pll_st), need no clock but clk_br.
 reg   [2:0] dstat_lwx `DE25_I(3'd0);   // {ram2 open, ram1 open, rerr}: clk_ddr_f
 wire  [2:0] dstat_br;
 wire [15:0] doob_br;
@@ -1447,7 +1534,8 @@ always @(posedge clk_ddr_f) dstat_lwx <= rst_ddr ? 3'd0 : {ddr_port_open, ddr_re
 lw_sync #(.W(3)) dstat_sync(.clk(clk_br), .d(dstat_lwx), .q(dstat_br));
 lw_xfer #(.W(16)) doob_xfer(.s_clk(clk_ddr_f), .s_go(1'b1), .s_d(ddr_oob), .s_busy(), .d_clk(clk_br), .d_q(doob_br),
                             .d_v());
-wire [31:0] ddr_stat = {13'd0, dstat_br, doob_br};
+wire [12:0] pll_st;
+wire [31:0] ddr_stat = {pll_st, dstat_br, doob_br};
 `else
 wire        ddr_idle = 1'b1;     // no DDR master without the video macro
 wire [31:0] ddr_stat = 32'd0;    // nor its status
@@ -1510,14 +1598,14 @@ hps_lw_bridge_a5 hps_lw_bridge
 	.lw_wburst(lw_wburst)
 );
 
-lw_gp #(.CAPS(DE25_CAPS)) lw_gp
+lw_gp #(.CAPS(DE25_CAPS | DE25_CAP_SER)) lw_gp
 (
 	.clk(clk_br),
 	.rst(rst_br),
 	.lw_hrst(lw_hrst),
 	.lw_raddr(lw_raddr),
 	.bus_rdata(lw_rdata),
-	.win_rdata(win_rdata),
+	.win_rdata(uart_rsel ? uart_rdata : win_rdata),
 	.lw_waddr(lw_waddr),
 	.lw_write(lw_write),
 	.lw_wburst(lw_wburst),
@@ -1539,7 +1627,21 @@ lw_gp #(.CAPS(DE25_CAPS)) lw_gp
 	.ddr_stat(ddr_stat),
 	.cram(cram_st),
 	.cram_stat(cram_stat),
-	.cram_clr(cram_clr)
+	.cram_clr(cram_clr),
+	.save_stat(save_stat),
+	.save_clr(save_clr)
+);
+
+// SAVE_STAT: hps_io's "no write to the save memory in this cycle" on HPS_BUS[383], 0 from an hps_io without it
+de25_save_dirty save_dirty
+(
+	.clk_sys(clk_sys),
+	.rst_sys(rst_sys),
+	.quiet(lw_bus[383]),
+	.clk(clk_br),
+	.rst(rst_br),
+	.clr(save_clr),
+	.stat(save_stat)
 );
 
 // GPO[31] = 0, the ID view or the core reset through GPO, as a clk_lw level: it clears the LW host enable and
@@ -1571,6 +1673,9 @@ localparam        LW_OSD_EN    = 0;
 `ifdef DE25_SEC_XNETS
 localparam        LW_SEC_EXT   = 1;
 localparam  [1:0] LW_MNT_EXT   = OCRAM_MNT_EN;
+`elsif MISTER_OCRAM_DISK
+localparam        LW_SEC_EXT   = 1;
+localparam  [1:0] LW_MNT_EXT   = 2'b11;
 `else
 localparam        LW_SEC_EXT   = 0;
 localparam  [1:0] LW_MNT_EXT   = 2'd0;
@@ -1696,10 +1801,10 @@ lw_sys_window #(
 	.lw_raddr(lw_raddr),
 	.lw_rdata(sysw_rdata),
 	.lw_waddr(lw_waddr),
-	.lw_write(sysw_write),
+	.lw_write(sysw_write & ~uart_wsel),
 	.lw_wdata(lw_wdata),
 	.lw_be(lw_be),
-	.lw_wburst(sysw_wburst),
+	.lw_wburst(sysw_wburst & ~uart_wsel),
 	.lw_hrst(lw_hrst | rst_lw),          // the HPS's reset, or stage 2's: the window starts from its reset state
 	.lw_freed(lw_freed),
 	.lw_idv(lw_idv),
@@ -1757,6 +1862,23 @@ lw_sys_window #(
 	.xmnt_rd(xmnt_rd),
 	.xmnt_wr(xmnt_wr),
 	.xmnt_lba(xmnt_lba)
+`elsif MISTER_OCRAM_DISK
+	.xsec_en(dk_lane[0]),                      // the lane's bits in HPS_BUS's order
+	.xsec_ack(dk_lane[1]),
+	.xsec_wr(dk_lane[2]),
+	.xsec_dat(dk_lane[18:3]),
+	.xsec_adr(dk_lane[32:19]),
+	.xsec_reset(),
+	.xsec_hps_ack(),
+	.xsec_req(),
+	.xsec_lba(),
+	.xsec_commit(),
+	.xmnt_en({dk_lane[35], dk_lane[33]}),
+	.xmnt_ack({dk_lane[36], dk_lane[34]}),
+	.xmnt_hps_ack(),
+	.xmnt_rd(),
+	.xmnt_wr(),
+	.xmnt_lba()
 `else
 	.xsec_en(1'b0),
 	.xsec_ack(1'b0),
@@ -1824,6 +1946,12 @@ lw_link lw_link
 // GPO reaches them as lw_gp's clk_br word, a register: the master's own lw_arst cells and hps_ocram_rx's
 // ocram_xing take its bits as they take the Cyclone V's GPO.
 `ifdef MISTER_OCRAM
+`ifdef MISTER_OCRAM_DISK
+wire        dk_rest, dk_fault, dk_mid, dk_bound, dk_req, dk_we, dk_grant, dk_done;
+wire [15:0] dk_off, dk_etail, dk_ehead;
+wire [31:0] dk_wdata, dk_hdr, dk_wd;
+wire        dk_post, dk_wv, dk_start, dk_wtake, dk_pub;
+`endif
 hps_ocram_master #(.SEC_SLOT(OCRAM_SEC_SLOT), .SEC_FRAME(OCRAM_SEC_FRAME), .SEC_GAP(OCRAM_SEC_GAP),
                    .SEC_BLKSZ(OCRAM_BLKSZ), .FIO_RING(OCRAM_FIO_RING), .FIO_GAP(OCRAM_FIO_GAP),
                    .FIO_SELS(OCRAM_FIO_SELS),
@@ -1907,6 +2035,27 @@ hps_ocram_master #(.SEC_SLOT(OCRAM_SEC_SLOT), .SEC_FRAME(OCRAM_SEC_FRAME), .SEC_
 	.p_start(),
 	.p_wtake(),
 `endif
+`ifdef MISTER_OCRAM_DISK
+	.dk_rest(dk_rest),
+	.dk_fault(dk_fault),
+	.dk_mid(dk_mid),
+	.dk_bound(dk_bound),
+	.dk_req(dk_req),
+	.dk_we(dk_we),
+	.dk_off(dk_off),
+	.dk_wdata(dk_wdata),
+	.dk_grant(dk_grant),
+	.dk_done(dk_done),
+	.dk_post(dk_post),
+	.dk_hdr(dk_hdr),
+	.dk_wv(dk_wv),
+	.dk_wd(dk_wd),
+	.dk_start(dk_start),
+	.dk_wtake(dk_wtake),
+	.dk_pub(dk_pub),
+	.dk_etail(dk_etail),
+	.dk_ehead(dk_ehead),
+`endif
 
 	.awid(ocram_awid),
 	.awaddr(ocram_awaddr),
@@ -1947,6 +2096,43 @@ hps_ocram_master #(.SEC_SLOT(OCRAM_SEC_SLOT), .SEC_FRAME(OCRAM_SEC_FRAME), .SEC_
 	.rvalid(ocram_rvalid),
 	.rready(ocram_rready)
 );
+
+`ifdef MISTER_OCRAM_DISK
+// The disk lane (docs/DE25-DISK.md): every sd_* slot of the core over ring 4 and the EVT ring.
+de25_disk disk
+(
+	.clk(clk_ddr),
+	.s_live(ocram_s_live),
+	.s_tick(ocram_s_tick),
+	.evt_stop(ocram_evt_stop),
+	.c_bound(dk_bound),
+	.c_rest(dk_rest),
+	.c_fault(dk_fault),
+	.c_mid(dk_mid),
+	.c_req(dk_req),
+	.c_we(dk_we),
+	.c_off(dk_off),
+	.c_wdata(dk_wdata),
+	.c_grant(dk_grant),
+	.c_done(dk_done),
+	.c_ok(ocram_c0_ok),
+	.c_rdata(ocram_c0_rdata),
+	.r_post(dk_post),
+	.r_hdr(dk_hdr),
+	.r_wv(dk_wv),
+	.r_wd(dk_wd),
+	.r_start(dk_start),
+	.r_wtake(dk_wtake),
+	.r_pub(dk_pub),
+	.e_tail(dk_etail),
+	.e_head_nx(dk_ehead),
+	.gp_view(gp_out[31]),
+	.gp_run(gp_out[28]),
+	.clk_sys(clk_sys),
+	.f_lane(lw_bus[218:132]),
+	.t_lane(dk_lane)
+);
+`endif
 
 `ifdef DE25_OCRAM_RX_PORTS
 // The host-to-core rings' consumer (hps_ocram_rx.sv): ROW records into the HDMI osd's osd_buffer (the one osd on
@@ -2147,10 +2333,11 @@ assign osd_byte = lw_osd_byte;
 // [0] the HDMI vsync, as on the DE10. With MISTER_OCRAM, [11] the OCRAM EVT ring's line (framework ordinal 4) and
 // [12] the download ring's mark line (ordinal 5; 0 without MISTER_OCRAM_FIO), the DE10's bits. f2h_irq[N] is GIC
 // SPI 17+N on this board by the DTS (unverified on a board): 28 and 29 here, where the DE10's are 51 and 52.
+// [22], ordinal 15: de25_uart's line (0 without MISTER_DE25_UART).
 `ifdef MISTER_OCRAM
-assign f2h_irq = {51'd0, ocram_mline, ocram_line, lw_lines, 6'd0, video_sync, hdmi_tx_vs};
+assign f2h_irq = {51'd0, ocram_mline, ocram_line, lw_lines, 6'd0, video_sync, hdmi_tx_vs} | {41'd0, uart_irq, 22'd0};
 `else
-assign f2h_irq = {53'd0, lw_lines, 6'd0, video_sync, hdmi_tx_vs};
+assign f2h_irq = {53'd0, lw_lines, 6'd0, video_sync, hdmi_tx_vs} | {41'd0, uart_irq, 22'd0};
 `endif
 
 ///////////////////////////  VIDEO: the sync fix and video_sync, both builds  ///////////////////////////
@@ -2240,13 +2427,73 @@ end
 // pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh). Route A: pll_ddr on clk_br (BF23, open from user
 // mode, so the F2SDRAM port runs before the release), pll_audio on clk50 (BF23, gated), pll_pix alone on V16's pad.
 // gate_ddr (de25_clkgate) gives the shared text clk_ddr with no edge before the release, as gate_fab does for stage 2.
+
+// de25_pll_guard watches pll_ddr's lock and recalibrates it when it does not come (docs/DE25_PLL.md, 2.6); only
+// with DE25_LP4B_PINS, where make-ip.sh gives the IP its reconfiguration port
+wire        ddr_prst, avl_hold_lwx, pix_own;
+`ifdef MISTER_DE25_RATES
+wire        rate_own;                // a core's de25_rate_seq is at work on its PLL
+`endif
+wire  [8:0] ddr_avl_address;
+wire        ddr_avl_read, ddr_avl_write;
+wire  [7:0] ddr_avl_writedata;
+`ifdef DE25_LP4B_PINS
+localparam integer DDR_RECAL = 1;
+wire  [7:0] ddr_avl_readdata;
+`else
+localparam integer DDR_RECAL = 0;
+wire  [7:0] ddr_avl_readdata = 8'd0;
+`endif
+wire        rst_dini;                // clk_ddr_f, from ninit_done alone
+de25_rst_sync  rstdini_sync(.clk(clk_ddr_f), .src(ninit_done), .q(rst_dini));
+reg         ddr_ran_lwx;             // set in the cycle the master could first see RUN out of its reset
+always @(posedge clk_ddr_f or posedge rst_dini)
+	if (rst_dini) ddr_ran_lwx <= 1'b0;
+	else if (~rst_ddr & ddr_run_d) ddr_ran_lwx <= 1'b1;
+lw_sync        ddr_ran_sync(.clk(clk_br), .d(ddr_ran_lwx), .q(ddr_ran_s));
+reg         pix_own_lwx;             // de25_pll_seq at work on pll_pix; 0 while its domain is in reset
+always @(posedge clk_lw or posedge rst_lw)
+	if (rst_lw) pix_own_lwx <= 1'b0;
+	else pix_own_lwx <= pix_own;
+`ifdef MISTER_DE25_RATES
+// a core's sequencer runs on through a warm reboot, so its claim has no reset, and a synchroniser of its own
+reg         rate_own_lwx = 1'b0;
+always @(posedge clk_lw) rate_own_lwx <= rate_own;
+wire  [1:0] own_br;
+lw_sync #(.W(2)) own_br_sync(.clk(clk_br), .d({rate_own_lwx, pix_own_lwx}), .q(own_br));
+reg         guard_own = 1'b0;
+always @(posedge clk_br) guard_own <= |own_br;
+`else
+wire        guard_own = pix_own_lwx;
+`endif
+wire        ddr_lock_s, ddr_lost, avl_hold;
+wire  [1:0] ddr_tries;
+wire  [4:0] ddr_tlock;
+wire  [1:0] oth_lock_s;
+lw_sync        avl_hold_sync(.clk(clk_lw), .d(avl_hold_lwx), .q(avl_hold));
+lw_sync #(.W(2)) oth_lock_sync(.clk(clk_br), .d({aud_locked, pix_locked}), .q(oth_lock_s));
+de25_pll_guard #(.RECAL(DDR_RECAL)) ddr_guard
+(
+	.clk(clk_br), .rst(rst_pllddr), .locked(ddr_lock), .ran(ddr_ran_lwx), .hold_lwx(avl_hold_lwx), .own(guard_own),
+	.recal(ddr_recal), .dead(ddr_dead), .pll_rst(ddr_prst), .lock_s(ddr_lock_s), .lost(ddr_lost), .tries(ddr_tries),
+	.t_lock(ddr_tlock), .core_avl_address(ddr_avl_address), .core_avl_read(ddr_avl_read),
+	.core_avl_write(ddr_avl_write), .core_avl_writedata(ddr_avl_writedata), .core_avl_readdata(ddr_avl_readdata)
+);
+assign pll_st = {ddr_tlock, ddr_ran_s, oth_lock_s, ddr_tries, ddr_dead, ddr_lost, ddr_lock_s};   // DDR_STAT 31:19
 `ifdef MISTER_DE25_DDRAM2_FAST
 wire        clk_dd2x, rst_dd2x;      // the fabric EMIF's port alone, and the shell's DDR reset on it
-de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .outclk_1(clk_dd2x), .locked(ddr_locked));
 de25_rst_sync  rstdd2x_sync(.clk(clk_dd2x), .src(fab_src | rst_lw | ~ddr_locked), .q(rst_dd2x));
-`else
-de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .locked(ddr_locked));
 `endif
+de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr | ddr_prst), .outclk_0(clk_ddr_f),
+`ifdef MISTER_DE25_DDRAM2_FAST
+                         .outclk_1(clk_dd2x),
+`endif
+`ifdef DE25_LP4B_PINS
+                         .core_avl_clk(clk_br), .core_avl_address(ddr_avl_address), .core_avl_read(ddr_avl_read),
+                         .core_avl_write(ddr_avl_write), .core_avl_writedata(ddr_avl_writedata),
+                         .core_avl_readdata(ddr_avl_readdata),
+`endif
+                         .locked(ddr_lock));
 de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
 `ifdef MISTER_DE25_CASC
 // a core clock cascaded from pll_pix would move with every mode change and Si5332 trim (docs/DE25-VIDEO-INTERFACE.md)
@@ -2282,6 +2529,27 @@ localparam integer PCLK_SI = 1;
 `else
 localparam integer PCLK_SI = 0;
 `endif
+// one HVIO IOPLL is reconfigured at a time: the guard's, pll_pix, or a core's (docs/DE25-RATES.md)
+wire        pix_hold;
+`ifdef MISTER_DE25_RATES
+wire         rate_req, rate_gnt;
+wire [223:0] rate_stat;
+wire  [31:0] rate_ctl;
+`ifdef MISTER_DE25_RATES_BENCH
+localparam integer RATE_BENCH = 1;
+`else
+localparam integer RATE_BENCH = 0;
+`endif
+de25_rate_shell #(.BENCH(RATE_BENCH)) rate_shell
+(
+	.clk(clk_lw), .rst(rst_lw), .req(rate_req), .gnt(rate_gnt), .stat(rate_stat), .ctl(rate_ctl),
+	.guard_hold(avl_hold), .pix_own(pix_own), .pix_hold(pix_hold), .own(rate_own),
+	.rword(lw_raddr[11:2]), .rdata(rate_rdata), .wr(win_write & rate_wsel), .wword(lw_waddr[11:2]), .wdata(lw_wdata),
+	.be(lw_be)
+);
+`else
+assign pix_hold = avl_hold;
+`endif
 de25_pclk #(.SI(PCLK_SI), .TX_PS(`DE25_PIX_TX_PS)) pclk
 (
 	.clk(clk_lw), .rst(rst_lw),
@@ -2290,6 +2558,7 @@ de25_pclk #(.SI(PCLK_SI), .TX_PS(`DE25_PIX_TX_PS)) pclk
 	.be(lw_be),
 	.core_avl_address(pix_avl_address), .core_avl_read(pix_avl_read), .core_avl_write(pix_avl_write),
 	.core_avl_writedata(pix_avl_writedata), .core_avl_readdata(pix_avl_readdata), .pix_locked(pix_locked),
+	.pll_hold(pix_hold), .pll_own(pix_own),
 	.clk_pix(clk_hdmi), .locks({ddr_locked, aud_locked, pix_locked}), .i_clk(clk_ihdmi), .lltune(lltune),
 	.scl_pin(CAM_I2C_SCL), .sda_pin(CAM_I2C_SDA), .scl_oe(cam_scl_oe), .sda_oe(cam_sda_oe),
 	.lowlat(lowlat_lw), .rewalk(pclk_rewalk), .led_locked(pclk_led)
@@ -2890,6 +3159,8 @@ de25_lp4b #(.CPU(0)) lp4b
 	.rerr(cram_rerr),
 	.t_cal(cram_tcal),
 	.core_open(cram_core_open),
+	.pll_dead(ddr_dead),
+	.diag(cram_diag),
 `ifdef MISTER_DE25_DDRAM2
 	.ram1_clk(dd2_clk),
 	.rst_ram1(rst_dd2),
@@ -3294,12 +3565,56 @@ assign f2s_awregion = '0;
 ///////////////////  User module connection ////////////////////////////
 
 wire        VGA_DISABLE;
-wire  [3:0] adc_bus;             // no ADC on this board: the core's ADC_BUS reaches no pin
 wire        SD_CS, SD_CLK, SD_MOSI;
 wire        uart_rts, uart_txd, uart_dsr;
+wire        uart_cts_n, uart_rxd, uart_dsr_n;   // to the core; without the lane idle: no modem, no data
+`ifdef MISTER_DE25_UART
+de25_uart #(.PAGE(`DE25_UART_PAGE)) uart
+(
+	.clk(clk_lw),
+	.rst(rst_lw),
+	.released(released),
+	.ar_hs(h2f_lw_arvalid & h2f_lw_arready),
+	.arlen(h2f_lw_arlen),
+	.araddr(h2f_lw_araddr),
+	.raddr(lw_raddr),
+	.rsel(uart_rsel),
+	.rdata(uart_rdata),
+	.waddr(lw_waddr),
+	.wsel(uart_wsel),
+	.write(win_write),
+	.wdata(lw_wdata),
+	.be(lw_be),
+	.irq(uart_irq),
+	.core_txd(uart_txd),
+	.core_rts(uart_rts),
+	.core_dtr(uart_dsr),
+	.core_rxd(uart_rxd),
+	.core_cts(uart_cts_n),
+	.core_dsr(uart_dsr_n)
+);
+`else
+assign uart_cts_n = 1'b1;
+assign uart_rxd   = 1'b1;
+assign uart_dsr_n = 1'b1;
+`endif
 wire  [6:0] user_out;
 // the on-board SDRAM: the core's ports are the pins; chip 1's select is the complement of chip 0's
 assign SDRAM_nCS2 = ~SDRAM_nCS;
+
+`ifdef MISTER_DUAL_SDRAM
+// the module's bus: what the core drives, or nothing. The data bus is the core's own to release (sys/emu_ports.vh)
+wire [12:0] s2_a;
+wire  [1:0] s2_ba;
+wire        s2_ncs, s2_nwe, s2_nras, s2_ncas, s2_clk;
+assign SDRAM2_A    = sdr2_en ? s2_a    : 13'bZ;
+assign SDRAM2_BA   = sdr2_en ? s2_ba   : 2'bZ;
+assign SDRAM2_nCS  = sdr2_en ? s2_ncs  : 1'bZ;
+assign SDRAM2_nWE  = sdr2_en ? s2_nwe  : 1'bZ;
+assign SDRAM2_nRAS = sdr2_en ? s2_nras : 1'bZ;
+assign SDRAM2_nCAS = sdr2_en ? s2_ncas : 1'bZ;
+assign SDRAM2_CLK  = sdr2_en ? s2_clk  : 1'bZ;
+`endif
 
 emu emu
 (
@@ -3313,6 +3628,12 @@ emu emu
 `ifdef MISTER_DE25_UP
 	.PLL_UPCLK(clk_up),
 	.PLL_UPLOCKED(up_locked),
+`endif
+`ifdef MISTER_DE25_RATES
+	.RATE_REQ(rate_req),
+	.RATE_GNT(rate_gnt),
+	.RATE_STAT(rate_stat),
+	.RATE_CTL(rate_ctl),
 `endif
 	.RESET(reset),
 	// HPS_BUS[383:46]: the LW window's clk_sys lines (lw_sys_window's hps_lw; bit map: docs/LW_BRIDGE.md)
@@ -3393,7 +3714,7 @@ emu emu
 	.AUDIO_S(audio_s),
 	.AUDIO_MIX(audio_mix),
 
-	.ADC_BUS(adc_bus),
+	.ADC_BUS(ADC_BUS),
 
 	.DDRAM_CLK(ram_clk),
 	.DDRAM_ADDR(ram_address),
@@ -3430,6 +3751,18 @@ emu emu
 	.SDRAM_CLK(SDRAM_CLK),
 	.SDRAM_CKE(SDRAM_CKE),
 
+`ifdef MISTER_DUAL_SDRAM
+	.SDRAM2_EN(sdr2_en),
+	.SDRAM2_DQ(SDRAM2_DQ),
+	.SDRAM2_A(s2_a),
+	.SDRAM2_BA(s2_ba),
+	.SDRAM2_nCS(s2_ncs),
+	.SDRAM2_nWE(s2_nwe),
+	.SDRAM2_nRAS(s2_nras),
+	.SDRAM2_nCAS(s2_ncas),
+	.SDRAM2_CLK(s2_clk),
+`endif
+
 	.BUTTONS(btn),
 	.OSD_STATUS(osd_status),
 
@@ -3440,13 +3773,13 @@ emu emu
 	.SD_CS(SD_CS),
 	.SD_CD(1'b1),
 
-	// no HPS UART to the core on this board: the lines idle
-	.UART_CTS(1'b0),
+	// the serial lane (MISTER_DE25_UART), else idle lines: RTS and DTR of the host not asserted
+	.UART_CTS(uart_cts_n),
 	.UART_RTS(uart_rts),
-	.UART_RXD(1'b1),
+	.UART_RXD(uart_rxd),
 	.UART_TXD(uart_txd),
 	.UART_DTR(uart_dsr),
-	.UART_DSR(1'b0),
+	.UART_DSR(uart_dsr_n),
 
 	// no user port on this board: every line reads released (high)
 	.USER_OUT(user_out),
