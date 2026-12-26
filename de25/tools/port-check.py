@@ -712,12 +712,13 @@ def sdram_io(fit, syn):
     const, off = set(), set()
     with open(syn, errors='replace') as fh:
         for line in fh:
-            m = re.match(r'\s*Warning \(13410\): Pin "(\w+)(?:\[(\d+)(?:\.\.(\d+))?\])?" is stuck at', line)
+            m = re.match(r'\s*Warning \(13410\): Pin "(\w+)(?:\[([\d.,]+)\])?" is stuck at', line)   # A[9,11..12]
             if m and m.group(2) is None:
                 const.add(m.group(1))
             elif m:
-                lo, hi = sorted((int(m.group(2)), int(m.group(3) or m.group(2))))
-                const |= set('%s[%d]' % (m.group(1), i) for i in range(lo, hi + 1))
+                for part in m.group(2).split(','):
+                    ends = sorted(int(n) for n in part.split('..'))
+                    const |= set('%s[%d]' % (m.group(1), i) for i in range(ends[0], ends[-1] + 1))
             m = re.match(r'\s*Warning \(13010\): Node "sys_top\|emu\|(SDRAM_[\w\[\]]+)(?:~synth)?"', line)
             if m:
                 off.add(m.group(1))              # tied to 'Z: "buffers permanently disabled"
@@ -784,7 +785,8 @@ def ddr_clocks(sta):
             for pat, name, _ in DDR_LIMITS:
                 if re.search(pat, line):
                     # a Design Assistant CDC row: source, synchroniser, its two clocks; else an exception's own row
-                    if re.search(pat + r'(g_x\.)?ddrf_w_lwgray\S*\Z', f[0]) and len(f) > 3:
+                    # (the row of "More than one clock feeds this register's clock port" has the reason, no clock, there)
+                    if re.search(pat + r'(g_x\.)?ddrf_w_lwgray\S*\Z', f[0]) and len(f) > 3 and not f[2].startswith('More than one clock feeds '):
                         # a port behind a clock switch has all its clocks in the one cell, blanks between them
                         clock.setdefault(name, set()).update([f[2]] if f[2] in mhz else f[2].split())
                     built.add(name)

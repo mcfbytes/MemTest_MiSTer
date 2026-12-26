@@ -117,9 +117,10 @@
 // SAVE: the shell page's SAVE_STAT
 `define DE25_CAP_SAVE           11
 
-// SHELL_STAT bits: {27'd0, cram_fail, cram_ready, released, ddr_idle, 1'b0}; released is RELEASE as stage 2 sees
-// it, never the gate enable. CRAM_READY: the fabric-side memory serves (calibrated, the fabric released). CRAM_FAIL:
-// it will not, until the next configuration; one of the two is 1 within 2^28 bridge-clock cycles of user mode.
+// SHELL_STAT bits: {27'd0, cram_fail, cram_ready, released, ddr_idle, 1'b0}; released is RELEASE once
+// stage 2's reset and the core's start-up hold have ended. CRAM_READY: the fabric-side memory serves (calibrated,
+// stage 2 out of reset). CRAM_FAIL: it will not, until the next configuration; one of the two is 1 within 2^28
+// bridge-clock cycles of user mode.
 `define DE25_ST_DDR_IDLE        1
 `define DE25_ST_RELEASED        2
 `define DE25_ST_CRAM_READY      3

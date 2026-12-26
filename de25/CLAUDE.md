@@ -71,6 +71,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/tools/sta-verdict.sh` | build.sh's verdict on the timing report: met or not (exit 3), clocks without a constraint, constraints not applied |
 | `de25/tools/port-check.py` | a core's port against silent mistakes; (d) to (g) are below (Build): (a) a DE10 `SDC_FILE` or macro left out without a `de25/sdc_disposition` or `de25/macro_disposition` line (the DE10 project is `de25/de10_revision`'s), (b) an emu port list copied instead of included, (c) a PLL location assignment naming nothing, or a placed PLL without one; `--pre` before the compile, `--post` after it (also each core SDC's `get_clocks` patterns against the STA's clocks) |
 | `de25/tools/fwdref16788.allow` | the Warnings 16788 a build may carry (`FILE SIGNAL`, two entries); the reports step fails on any other |
+| `de25/tools/addrreg.py`, `de25/tools/addrreg20223.allow` | the core's block RAMs that took in their read pointer (Warning 20223), HELD or loaded every clock; a list, never a stop. The allow file has the ones looked at (`FILE RAM`) |
 | `de25/manifest.example.json` | the manifest fixture: manifest.py's output on the baseline's own reports |
 | `tb/de25/manifest.sh` | the fixture reproduced from the baseline's outputs, the schema check and its negatives |
 | `tb/de25/powerup.sh` | `powerup.py`'s stop on `pll.sv`'s `por`: each form that names it, and the near misses; a missing report (a stop, no DST left) or none named |
@@ -86,7 +87,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `tb/de25/save_dirty.sh` | SAVE_STAT with the real `hps_io` and `lw_gp`: arms P (a core that reports), U (one that does not), M (`de25_save_wr`), E (lint), F (planted faults) |
 | `tb/de25/osd_status.sh` | `OSD_STATUS` against `sys/osd.v`'s own on every clock, the HD menu's case, the wiring in `sys_top_de25.sv`, planted faults |
 | `tb/de25/uart.sh`, `disk.sh`, `rates.sh` | the serial port, the disk lane and the clock rates, each with `F` (faults); docs/DE25-UART.md, DE25-DISK.md, DE25-RATES.md. In the shell: `top.sh`'s runs `u50`, `d50`, `r50` |
-| `tb/de25/shared.sh` | `arcade_video`, `screen_rotate`, `video_cleaner`, `sd_card`: arms V, R, S, E (lint), F |
+| `tb/de25/shared.sh` | `arcade_video`, `screen_rotate`, `video_cleaner`, `sd_card`: arms V, R, S, O, E (lint), F |
 | `tb/de25/sdstat.sh` | `hps_io`'s mount command with 2 to 10 block slots, and its faults |
 | `tb/de25/adc.sh` | `sys/ltc2308.sv` against a TLA2518 model |
 | `tb/de25/tools.sh` | build.sh's and port-check.py's own rules on small made-up trees; `F` = faults |
@@ -187,7 +188,8 @@ Timing not met: the build carries on and exits 3 at the end, from every `--from`
 reports step runs only for this compile's image (the sof no older than the fit report, the fit report no older than
 the synthesis report; `stage1.txt` is removed at the compile's start), and each report's first line is its sof's
 sha256. It writes `<rev>.fwdref.txt` (Warnings 16746, 16749, 16788: use before declaration; a 16788 not in
-`de25/tools/fwdref16788.allow` fails), `<rev>.powerup.txt` (no synthesis or flow report is a failure),
+`de25/tools/fwdref16788.allow` fails), `<rev>.addrreg.txt` (Warning 20223, a list),
+`<rev>.powerup.txt` (no synthesis or flow report is a failure),
 `<rev>.clocks.txt` (placed clock gates not the sources' count is a failure), `<rev>.lint.txt` (lint-a5.sh post-fit;
 a failure stops the build), `port-check.py --post` (likewise), and `<rev>.stage1.txt` (`de25/tools/stage1.py`):
 whether stage 1 (`clk_br`) meets 10 ns whatever the board's BF23 (its clock is the Clocks table's base clock on
@@ -267,7 +269,8 @@ its PLL's reference), and the key debouncer (a sample every 100,002 cycles, `btn
   `clk50` (the core's `CLK_50M`, and the reference of `pll_audio`, `pll_up` and the core's `pll`). Its enable,
   `fab_clk_en & ~ninit_done`, is set by the HPS's first store to `FABRIC_CTRL.RELEASE` and cleared only by
   `ninit_done`, asynchronously. Its resets, one per domain, come from `ninit_done | h2f_reset | ~RELEASE`.
-  `SHELL_STAT.released` rises only once the window's domain is out of reset, so an access that follows it is served.
+  `SHELL_STAT.released` rises only once the window's domain is out of reset and the core's start-up hold has ended
+  (40 ms), so an access that follows it is served and a mount does not fall into `RESET`.
   While not released, every LW address outside the shell page reads `0xDEADBEEF`.
 - **A warm reboot HOLDS the core in reset.** `h2f_reset` clears RELEASE and resets the shell and ALL of stage 2 with
   stage 2's clocks still running (they open once): the core, the shared text and the scan-out block sit in reset,
@@ -438,7 +441,7 @@ its PLL's reference), and the key debouncer (a sample every 100,002 cycles, `btn
   compile 2); ram1 is the core's `DDRAM_*` on `DDRAM_CLK`, ram2 `ddr_svc` on `clk_audio` (the framebuffer palette; ALSA
   is not built: the DE10's rides the HPS SPI master this HPS subsystem does not export), vbuf `ascal`. `DDR_CTRL.RUN`
   and `SHELL_STAT.ddr_idle` cross between `clk_br` and `clk_ddr` through `lw_cdc` cells. `SHELL_STAT.ddr_idle` reads 1
-  while stage 2 is held (not released: RUN 0, the master in reset), follows `ddr_axi4`'s idle, and also reads 1 when RUN
+  before `released` (a host sets RUN only after it), follows `ddr_axi4`'s idle, and also reads 1 when RUN
   has been 0 for 64 `clk_br` cycles and the master has never been out of reset with RUN since the configuration
   (`ddr_ran_lwx`, cleared by `ninit_done` alone): it issued nothing, and a later lock lets it start only at RUN. Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray buses' 5 ns
   skew groups. `de25_lw.sdc` binds each bus whose two ends are in the netlist; a bus a build sweeps (a pointer that

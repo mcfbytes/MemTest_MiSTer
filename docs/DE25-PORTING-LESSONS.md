@@ -143,6 +143,9 @@ In order. Each step names where its rule is written and what went wrong when a p
    - With `_LL`, BUSY depends on RD and WE. Make RD and WE from registers, never from BUSY without one.
    - **Hold a block request still.** `sd_lba`, `sd_blk_cnt` and the direction must not change from the rise of `sd_rd` or
      `sd_wr` to `sd_ack`. The mailbox asks again if they do, at the cost of a refused frame; SPI may serve either value.
+     On SPI it is not harmless either: when a new command moves `sd_lba` while the host still answers the old request, the old
+     answer's `sd_ack` counts for the new one. The link is slower than the DE10's, so the case is common here. `sys/sd_card.sv` holds
+     all this itself; a core with a block device of its own needs the same: start a request only after `sd_ack` of the last one has fallen.
    - More than seven block slots: the host's mount word is 8 bits today, so slot 7 always arrives read-only and a read-only
      slot 8 as slot 7 ([DE25.md](DE25.md#the-guarded-shared-file-sites), site U).
 10. **Edit the shared text under guards.** Move initial values out of `always` blocks (Warning 16754) and declare
@@ -156,6 +159,7 @@ In order. Each step names where its rule is written and what went wrong when a p
     - Reports step:
       - any Warning 16788 not listed in `de25/tools/fwdref16788.allow` fails the build;
       - `<rev>.powerup.txt` lists the initial values synthesis ignored;
+      - `<rev>.addrreg.txt` lists the block RAMs that took in their read pointer; look at each one marked HELD;
       - `port-check.py --post` checks the SDC patterns and placed PLLs;
       - `lint-a5.sh` checks (P) sites, (T) the `HDMI_TX_CLK` phase and (U) the video PLL inputs.
     - The HPS IO hash is parsed from the image and compared with generation 1's, `DF9589F2…` at `0x6A374`; any other value
@@ -348,8 +352,9 @@ file, so every file that uses `SSREG_*` names imports `regs_savestates` itself (
 | `~'Z` on a floating SDRAM port | Warning 13410 | drive the ports | Template fa8967e |
 | `array (ENUM'range)` over an enumeration | refused | `array (ENUM)` | NES 1e995b4 |
 | an integer that can be negative given to a `NATURAL` operand | none: Pro drops the sign bit | vector arithmetic | PSX 6fa3daa; [de25-synthesis-differences.md](https://github.com/mcfbytes/Buildroot_MiSTer/blob/master/docs/de25-synthesis-differences.md) |
+| a register that only addresses a block RAM moves into the RAM; its power-up value is unknown | Warning 20223 | a reset on the pointer, or `(* ramstyle = "logic" *)` on a small array. A fault only where the RAM's register is held (enable or address stall) and is read before its first load | CDi bfac8af (the DDR order FIFO `ord`: no picture from a disc) |
 
-The last row is the only class where Pro builds *different logic* from text both tools accept. On PSX it skipped
+The `NATURAL` row is the only class where Pro builds *different logic* from text both tools accept. On PSX it skipped
 polygon scanlines that start left of x = 0 (Symphony of the Night's save room) and halved the lightgun's range
 (BOARD).
 

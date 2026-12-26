@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The Warning 20223s on core files that somebody has looked at (de25/tools/addrreg.py). build.sh's reports step lists the
+# others and goes on. One per line, FILE RAM as it prints them, with the reason above it: a reset, a load before the first read.

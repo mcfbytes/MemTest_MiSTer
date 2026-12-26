@@ -186,6 +186,7 @@ at offset `0x6A374` (COMPILE: compile 3 and the baseline's own reports; `de25/ma
 | `de25/tools/hps_io_hash.py` | Reads the HPS IO hash out of an image. Runs on its own on any saved image. |
 | `de25/tools/manifest.py` | Writes the manifest; `--check` checks a manifest's schema. |
 | `de25/tools/powerup.py` | Lists every register whose initial value Quartus ignored; stops the build if one that matters is listed. |
+| `de25/tools/addrreg.py` | Lists the core's block RAMs whose read pointer Quartus moved into the RAM: its power-up value is then unknown. Only the ones marked HELD need a look (`de25/tools/addrreg20223.allow` for those looked at). |
 | `de25/tools/clock-ip.py` | Lists the PLLs, clock IP and placed clock gates the design adds (each could change the HPS IO hash). |
 | `de25/tools/stage1.py` | Says whether the shell would still meet timing on a board whose BF23 ran at 100 MHz, so such a board can still measure and refuse the image (section 7). |
 | `de25/tools/port-check.py` | Checks a core's port before and after the compile: no DE10 SDC silently left out (`de25/sdc_disposition`), emu's ports included not copied, every PLL location assignment naming a real instance; the DE10 project's macros (`de25/macro_disposition`), the PLL frequencies made (`de25/pll_accept`), the SDRAM pins' I/O registers (`de25/sdram_io.allow`), the DDR ports' clocks, and `SDRAM2_EN` in a dual-SDRAM core. Needs `de25/de10_revision`. |
@@ -332,6 +333,7 @@ What lands in `output_files/`:
 | `<rev>.core.json` | the manifest |
 | `<rev>.core.rbf.info` | `quartus_pfg -i` on the image |
 | `<rev>.powerup.txt` | every register whose initial value synthesis ignored |
+| `<rev>.addrreg.txt` | block RAMs that took in their read pointer |
 | `<rev>.clocks.txt` | the PLLs and clock IP the design adds |
 | `<rev>.fwdref.txt` | nets used before their declaration |
 | `<rev>.lint.txt` | lint-a5.sh after the fit |
@@ -384,7 +386,7 @@ and V16 at the top of the trim window, and the manifest records it. Before relea
   never hang on an access. Before the release, every address outside the shell's page reads `0xDEADBEEF`.
 - **Stage 2, everything else**, sees no clock tick until Main stores 1 to `FABRIC_CTRL.RELEASE`. So no register in
   the core, the shared `sys/` text or the video path changes before then, and none depends on its power-up state.
-  `SHELL_STAT.released` rises once stage 2 is out of reset.
+  `SHELL_STAT.released` rises once stage 2 is out of reset and the core's 40 ms start-up hold has ended.
 - **The exception:** `pll_ddr` and the DDR port run from user mode, because the boot firmware's bridge handshake needs
   the port's clock (a reading of the boot firmware, UNMEASURED). The DDR master behind the port stays in reset until
   the release.

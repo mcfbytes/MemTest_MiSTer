@@ -38,6 +38,7 @@
 # the host (the image may have no python3; a --detached run stops after info). reports: only for this compile's
 # image (the sof no older than the fit report, the fit report no older than the synthesis report), each report's
 # first line its sof's sha256: <rev>.fwdref.txt (Warnings 16746, 16749, 16788: use before declaration),
+# <rev>.addrreg.txt (block RAMs that took in their read pointer, Warning 20223; a list, never a stop),
 # <rev>.powerup.txt (every register whose initial or power-up value synthesis reports ignored, don't-care or not
 # implemented, Warning 16754 and its relatives; no synthesis or flow report is a failure), <rev>.clocks.txt (the
 # PLLs and clock IP the design adds, hash-risk items; placed clock gates not the sources' count is a failure),
@@ -404,7 +405,7 @@ if want reports; then
 	bind() { { echo "sof sha256 $sof_sha"; cat "$1"; } > "$1.tmp" && mv "$1.tmp" "$1"; }
 	# Quartus Prime Pro's use-before-declaration warnings (16746 an implicit net, 16749, 16788 an undriven one in a
 	# generate block), every one listed: a shared-file site the lead rules on
-	grep -h -E '\((16746|16749|16788)\)' "$out/$rev.syn.rpt" | sort -u > "$out/$rev.fwdref.txt"
+	grep -h -E '(Warning|Info) \((16746|16749|16788)\)' "$out/$rev.syn.rpt" | sort -u > "$out/$rev.fwdref.txt"
 	bind "$out/$rev.fwdref.txt"
 	say "$out/$rev.fwdref.txt: $(($(wc -l < "$out/$rev.fwdref.txt") - 1)) lines (Warnings 16746, 16749, 16788)"
 	sed '1d; s/^/  /' "$out/$rev.fwdref.txt"
@@ -418,6 +419,13 @@ if want reports; then
 				if (match(r, /^ does not have a driver at [^ ()]+\(/)) k = substr(r, 28, RLENGTH - 28) " " s }
 			if (k == "" || !(k in ok)) print }' "$allow" "$out/$rev.fwdref.txt")
 	[ -z "$new16788" ] || { printf '%s\n' "$new16788" >&2; die "a Warning 16788 that $allow does not list (above)"; }
+	# a pointer that Quartus moved into a block RAM has no sure power-up value (Warning 20223): the core's are listed,
+	# never a stop; de25/tools/addrreg20223.allow has the ones looked at
+	python3 -I de25/tools/addrreg.py "$out/$rev.syn.rpt" "tmp-clearbox/$rev" de25/tools/addrreg20223.allow > "$out/$rev.addrreg.txt" ||
+		say "WARNING: addrreg.py cannot read $out/$rev.syn.rpt"
+	bind "$out/$rev.addrreg.txt"
+	say "Warning 20223: $(tail -1 "$out/$rev.addrreg.txt")"
+	sed '1d; $d' "$out/$rev.addrreg.txt"
 	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt"
 	bind "$out/$rev.powerup.txt"
 	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" "$rev.qsf"
